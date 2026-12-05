@@ -1,5 +1,29 @@
 # AriGram Desktop
 
-AriGram is an independent client that uses the Telegram API. This private repository tracks changes for Desktop.
+Независимый клиент на базе Telegram Desktop 7.4.6 для Windows. Upstream закреплён в `upstream.lock`. [Патч](patches/arigram.patch) содержит изменения AriGram. Сохранены GPLv3 и исключение для OpenSSL из документации upstream.
 
-The original source archive was preserved. The development branch pins the corresponding upstream source and contains the AriGram changes and verification workflow.
+## Сборка
+
+Используйте Visual Studio 2026 или Visual Studio Build Tools с MSVC 14.44, Windows SDK 10.0.26100.0, Python 3 и Git. Настройте **x64 Native Tools Command Prompt**. Подготовьте зависимости рядом с деревом исходников по инструкции в `upstream/docs/building-win.md`.
+
+```bash
+bash checkout-upstream.sh upstream --submodules
+```
+
+Задайте собственные `ARIGRAM_TELEGRAM_API_ID` и `ARIGRAM_TELEGRAM_API_HASH` для зарегистрированного приложения. Из корня дерева `upstream` выполните:
+
+```bat
+call Telegram\build\prepare\win.bat skip-release silent
+cd Telegram
+call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+cd ..
+cmake --build out --config Debug --target Telegram
+```
+
+Имя выходного файла `AriGram.exe`. Клиент хранит обычный профиль в `%APPDATA%\AriGram`. Portable-профиль включается созданием папки `AriGramForcePortable` рядом с EXE до первого запуска. Канал обновлений Telegram Desktop выключен. Для выпуска понадобится отдельный канал подписанных обновлений.
+
+В повседневных настройках доступны фиолетовая тема AriGram и переход к системным настройкам Windows VPN. Клиент унаследовал MTProto, SOCKS5 и HTTP-прокси от Telegram Desktop.
+
+GitHub Actions проверяет патч на pull request. Для ручной сборки задайте `ARIGRAM_TELEGRAM_API_ID` и `ARIGRAM_TELEGRAM_API_HASH` в окружении репозитория `native-build`. Сборка рассчитана на MSVC 14.44 в Windows-раннере. Запускайте её только с доверенной ветки.
+
+Шаблон установщика `AriGram.iss` рассчитан на Inno Setup 6 и x64 EXE из `upstream/out/Release/`. Сборка установщика выполняется командой `ISCC.exe AriGram.iss` после проверки релизной сборки и нанесения подписи на EXE. Подпись установщика выполняется отдельно перед распространением.

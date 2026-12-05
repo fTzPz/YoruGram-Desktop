@@ -1,0 +1,24 @@
+#define Version "7.4.6"
+[Setup]
+AppId={{0305AD2D-E12E-4C86-B743-C3B0FF205DF7}
+AppName=AriGram
+AppVersion={#Version}
+DefaultDirName={localappdata}\Programs\AriGram
+DefaultGroupName=AriGram
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+Compression=lzma2
+SolidCompression=yes
+OutputDir=artifacts
+OutputBaseFilename=AriGram-Setup-x64
+LicenseFile=LICENSE
+
+[Files]
+Source: "upstream\out\Release\AriGram.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LEGAL"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\AriGram"; Filename: "{app}\AriGram.exe"

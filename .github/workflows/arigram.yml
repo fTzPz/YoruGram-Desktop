@@ -1,0 +1,59 @@
+name: AriGram Windows
+on:
+  pull_request:
+  push:
+    branches: [develop, 'feature/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash checkout-upstream.sh upstream
+  debug-exe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    environment: native-build
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Checkout the client with submodules
+        shell: bash
+        run: bash checkout-upstream.sh upstream --submodules
+      - name: Build Windows x64
+        working-directory: upstream
+        shell: cmd
+        env:
+          ARIGRAM_TELEGRAM_API_ID: ${{ secrets.ARIGRAM_TELEGRAM_API_ID }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ secrets.ARIGRAM_TELEGRAM_API_HASH }}
+          CARGO_INCREMENTAL: '0'
+        run: |
+          if not defined ARIGRAM_TELEGRAM_API_ID exit /b 1
+          if not defined ARIGRAM_TELEGRAM_API_HASH exit /b 1
+          for /f "usebackq tokens=*" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
+          if not defined VS_PATH exit /b 1
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44
+          if errorlevel 1 exit /b 1
+          if not exist ..\Libraries mkdir ..\Libraries
+          if not exist ..\ThirdParty mkdir ..\ThirdParty
+          call Telegram\build\prepare\win.bat skip-release silent
+          if errorlevel 1 exit /b 1
+          pushd Telegram
+          call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+          if errorlevel 1 exit /b 1
+          popd
+          cmake --build out --config Debug --target Telegram
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AriGram-Windows-x64-debug
+          path: upstream/out/Debug/AriGram.exe
+          if-no-files-found: error
