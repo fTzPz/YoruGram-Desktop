@@ -1,0 +1,84 @@
+name: AriGram Windows release verification
+on:
+  workflow_run:
+    workflows: [AriGram Windows]
+    branches: [main]
+    types: [completed]
+permissions:
+  actions: read
+jobs:
+  verify-release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AriGram-Windows-x64
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: AriGram-Installer-x64
+          path: installer
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Install AriGram and verify executable identity
+        shell: pwsh
+        run: |
+          $setup = Get-Item installer/AriGram-Setup-x64.exe
+          $installDir = Join-Path $env:RUNNER_TEMP 'AriGram installation'
+          $install = Start-Process $setup.FullName -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS',
+            "/DIR=`"$installDir`""
+          )
+          if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
+
+          $installed = Get-Item (Join-Path $installDir 'AriGram.exe')
+          $built = Get-Item release/AriGram.exe
+          if ($installed.VersionInfo.ProductName -ne 'AriGram') {
+            throw 'Unexpected installed product name.'
+          }
+          if ((Get-FileHash $installed.FullName).Hash -ne (Get-FileHash $built.FullName).Hash) {
+            throw 'Setup installed a different executable.'
+          }
+          foreach ($file in @($setup, $installed)) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            Write-Host "$($file.Name) Authenticode: $($signature.Status)"
+            Get-FileHash -LiteralPath $file.FullName | Format-List
+          }
+          "ARIGRAM_INSTALL_DIR=$installDir" >> $env:GITHUB_ENV
+      - name: Launch installed AriGram with an empty profile
+        shell: pwsh
+        run: |
+          $profileDir = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'AriGram profile')
+          $executable = Join-Path $env:ARIGRAM_INSTALL_DIR 'AriGram.exe'
+          $client = Start-Process $executable -PassThru -ArgumentList "-workdir `"$($profileDir.FullName)`""
+          try {
+            if ($client.WaitForExit(20000)) {
+              throw "AriGram exited prematurely with code $($client.ExitCode)."
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $profileDir.FullName 'log.txt'))) {
+              throw 'AriGram did not finish initializing its profile.'
+            }
+          } finally {
+            if (!$client.HasExited) { Stop-Process -Id $client.Id }
+          }
+      - name: Prepare the portable distribution
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory portable/AriGramForcePortable -Force | Out-Null
+          foreach ($name in @('AriGram.exe', 'LICENSE', 'LEGAL')) {
+            Copy-Item -LiteralPath (Join-Path $env:ARIGRAM_INSTALL_DIR $name) -Destination portable
+          }
+          'Keep this folder next to AriGram.exe for a portable profile.' |
+            Set-Content portable/AriGramForcePortable/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AriGram-Portable-x64
+          path: portable
+          if-no-files-found: error
