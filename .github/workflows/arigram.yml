@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && 'feature/desktop' || github.sha }}
       - run: bash checkout-upstream.sh upstream
-  debug-exe:
+  release-exe:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     environment: native-build
@@ -41,7 +41,7 @@ jobs:
       - name: Checkout the client with submodules
         shell: bash
         run: bash checkout-upstream.sh upstream --submodules
-      - name: Build Windows x64
+      - name: Build Windows x64 Release
         working-directory: upstream
         shell: cmd
         env:
@@ -57,15 +57,42 @@ jobs:
           if errorlevel 1 exit /b 1
           if not exist ..\Libraries mkdir ..\Libraries
           if not exist ..\ThirdParty mkdir ..\ThirdParty
-          call Telegram\build\prepare\win.bat skip-release silent
+          call Telegram\build\prepare\win.bat silent
           if errorlevel 1 exit /b 1
           pushd Telegram
           call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
           if errorlevel 1 exit /b 1
           popd
-          cmake --build out --config Debug --target Telegram
+          cmake --build out --config Release --target Telegram
+      - name: Verify the AriGram executable
+        shell: pwsh
+        run: |
+          $file = Get-Item -ErrorAction Stop upstream/out/Release/AriGram.exe
+          if ($file.VersionInfo.ProductName -ne 'AriGram') {
+            throw 'Unexpected Windows product name.'
+          }
+          $stream = [System.IO.File]::OpenRead($file.FullName)
+          try {
+            if ($stream.ReadByte() -ne 0x4d -or $stream.ReadByte() -ne 0x5a) {
+              throw 'The output is not a Windows executable.'
+            }
+          } finally {
+            $stream.Dispose()
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: AriGram-Windows-x64-debug
-          path: upstream/out/Debug/AriGram.exe
+          name: AriGram-Windows-x64
+          path: upstream/out/Release/AriGram.exe
+          if-no-files-found: error
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 was not found.' }
+          & $iscc /Qp AriGram.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AriGram-Installer-x64
+          path: artifacts/AriGram-Setup-x64.exe
           if-no-files-found: error

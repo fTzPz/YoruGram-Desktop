@@ -14,6 +14,8 @@ SolidCompression=yes
 OutputDir=artifacts
 OutputBaseFilename=AriGram-Setup-x64
 LicenseFile=LICENSE
+SetupIconFile=upstream\Telegram\Resources\art\icon256.ico
+UninstallDisplayIcon={app}\AriGram.exe
 
 [Files]
 Source: "upstream\out\Release\AriGram.exe"; DestDir: "{app}"; Flags: ignoreversion
