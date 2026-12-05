@@ -4,16 +4,18 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 destination=${1:-"$root/upstream"}
 readarray -t upstream < "$root/upstream.lock"
+origin=${upstream[0]%$'\r'}
+revision=${upstream[1]%$'\r'}
 if [[ -e "$destination" ]]; then
     printf 'Choose an empty destination path: %s\n' "$destination" >&2
     exit 1
 fi
 
 git init --quiet "$destination"
-git -C "$destination" remote add origin "${upstream[0]}"
-git -C "$destination" fetch --no-tags --depth=1 origin "${upstream[1]}"
+git -C "$destination" remote add origin "$origin"
+git -C "$destination" fetch --no-tags --depth=1 origin "$revision"
 git -C "$destination" -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$destination" rev-parse HEAD)" = "${upstream[1]}"
+test "$(git -C "$destination" rev-parse HEAD)" = "$revision"
 git -C "$destination" apply --check "$root/patches/arigram.patch"
 git -C "$destination" apply "$root/patches/arigram.patch"
 git -C "$destination" diff --check
