@@ -48,6 +48,8 @@ jobs:
           ARIGRAM_TELEGRAM_API_ID: ${{ secrets.ARIGRAM_TELEGRAM_API_ID }}
           ARIGRAM_TELEGRAM_API_HASH: ${{ secrets.ARIGRAM_TELEGRAM_API_HASH }}
           CARGO_INCREMENTAL: '0'
+          PYTHONUNBUFFERED: '1'
+          SKIP_DUMPSYMS: '1'
         run: |
           if not defined ARIGRAM_TELEGRAM_API_ID exit /b 1
           if not defined ARIGRAM_TELEGRAM_API_HASH exit /b 1
