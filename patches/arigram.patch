@@ -2421,7 +2421,6 @@ index 3d051f4..2cad7bc 100644
  			return true;
  		}
 diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
-index 06196a4..ceb7c5b 100644
 --- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
 +++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
 @@ -81,10 +81,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -2438,7 +2437,7 @@ index 06196a4..ceb7c5b 100644
  #include <QtGui/QGuiApplication>
  #include <QtGui/QWindow>
  
-@@ -756,6 +759,37 @@ void Main::setupContent() {
+@@ -756,6 +759,108 @@ void Main::setupContent() {
  		BuildValidationSuggestions(builder);
  		BuildSectionButtons(builder);
  		builder.addSkip();
@@ -2456,6 +2455,77 @@ index 06196a4..ceb7c5b 100644
 +						? u"Не удалось применить тему."_q
 +						: u"Could not apply the theme."_q));
 +				}
++			},
++		});
++		builder.addButton({
++			.id = u"arigram-guard"_q,
++			.title = rpl::single(russian
++				? u"AriGuard: проверить ссылку из буфера"_q
++				: u"AriGuard: check copied link"_q),
++			.onClick = [=] {
++				const auto clipboard = QGuiApplication::clipboard();
++				auto input = clipboard ? clipboard->text().trimmed() : QString();
++				const auto invalid = russian
++					? u"Скопируйте один корректный HTTP(S)-адрес. Сайт не открывается."_q
++					: u"Copy one valid HTTP(S) address. The site is not opened."_q;
++				bool prohibited = input.isEmpty() || input.size() > 2048;
++				for (const auto ch : input) {
++					prohibited = prohibited || ch.unicode() < 32 || ch.unicode() == 127
++						|| ch.category() == QChar::Other_Format || ch == QChar(92);
++				}
++				if (prohibited) {
++					controller->show(Ui::MakeInformBox(invalid));
++					return;
++				}
++				if (!input.contains(u"://"_q)) {
++					input = u"https://"_q + input;
++				}
++				const auto url = QUrl(input, QUrl::StrictMode);
++				const auto scheme = url.scheme().toLower();
++				const auto host = url.host().toLower();
++				if (!url.isValid() || host.isEmpty()
++					|| (scheme != u"https"_q && scheme != u"http"_q)) {
++					controller->show(Ui::MakeInformBox(invalid));
++					return;
++				}
++				const auto ace = QString::fromLatin1(QUrl::toAce(host));
++				const auto displayedHost = ace.isEmpty() ? host : ace;
++				auto comparisonHost = displayedHost;
++				if (comparisonHost.endsWith(u"."_q)) {
++					comparisonHost.chop(1);
++				}
++				auto message = (russian ? u"Хост: "_q : u"Host: "_q) + displayedHost;
++				bool warned = false;
++				const auto warn = [&](const QString &ru, const QString &en) {
++					warned = true;
++					message += u"\n• "_q + (russian ? ru : en);
++				};
++				if (scheme == u"http"_q) {
++					warn(u"HTTP без шифрования."_q, u"Unencrypted HTTP."_q);
++				}
++				if (url.authority().contains(u"@"_q)) {
++					warn(u"Адрес содержит данные пользователя."_q, u"Address contains user information."_q);
++				}
++				if (displayedHost.startsWith(u"xn--"_q) || displayedHost.contains(u".xn--"_q)) {
++					warn(u"Проверьте написание международного домена."_q, u"Verify the international domain spelling."_q);
++				}
++				const auto port = url.port(-1);
++				if (port != -1 && port != (scheme == u"https"_q ? 443 : 80)) {
++					warn(u"Нестандартный порт."_q, u"Non-standard port."_q);
++				}
++				if (comparisonHost == u"bit.ly"_q || comparisonHost == u"tinyurl.com"_q
++					|| comparisonHost == u"t.co"_q || comparisonHost == u"is.gd"_q
++					|| comparisonHost == u"cutt.ly"_q || comparisonHost == u"shorturl.at"_q) {
++					warn(u"Сокращённая ссылка скрывает конечный адрес."_q, u"A shortened link hides its final destination."_q);
++				}
++				if (!warned) {
++					message += russian ? u"\nСтруктурных предупреждений нет."_q
++						: u"\nNo structural warnings found."_q;
++				}
++				message += russian
++					? u"\nПроверка локальная и не подтверждает безопасность сайта."_q
++					: u"\nThis local check does not establish site safety."_q;
++				controller->show(Ui::MakeInformBox(message));
 +			},
 +		});
 +#ifdef Q_OS_WIN
