@@ -13,23 +13,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'feature/desktop' || github.sha }}
       - run: bash checkout-upstream.sh upstream
   check-native-config:
+    needs: verify-source
     if: >-
-      github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/desktop' && contains(github.event.head_commit.message, '[native-build]'))
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/desktop')
     runs-on: ubuntu-latest
-    environment: native-build
+    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
     timeout-minutes: 5
     steps:
       - name: Check credentials and service configuration
         shell: bash
         env:
-          ARIGRAM_TELEGRAM_API_ID: ${{ secrets.ARIGRAM_TELEGRAM_API_ID }}
-          ARIGRAM_TELEGRAM_API_HASH: ${{ secrets.ARIGRAM_TELEGRAM_API_HASH }}
-          ARIGRAM_SERVICE_ORIGIN: ${{ vars.ARIGRAM_SERVICE_ORIGIN }}
+          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/feature/desktop ]]; then
+            echo '::notice::Building a local launch test using placeholder credentials.'
+            exit 0
+          fi
           if [[ ! "$ARIGRAM_TELEGRAM_API_ID" =~ ^[1-9][0-9]{0,9}$ || ! "$ARIGRAM_TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]]; then
             echo '::error::Set the registered Telegram application ID and hash in native-build.'
             exit 1
@@ -43,13 +48,12 @@ jobs:
   release-exe:
     needs: [verify-source, check-native-config]
     runs-on: windows-2025
-    environment: native-build
+    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'feature/desktop' || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -60,13 +64,17 @@ jobs:
         working-directory: upstream
         shell: cmd
         env:
-          ARIGRAM_TELEGRAM_API_ID: ${{ secrets.ARIGRAM_TELEGRAM_API_ID }}
-          ARIGRAM_TELEGRAM_API_HASH: ${{ secrets.ARIGRAM_TELEGRAM_API_HASH }}
-          ARIGRAM_SERVICE_ORIGIN: ${{ vars.ARIGRAM_SERVICE_ORIGIN }}
+          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
           CARGO_INCREMENTAL: '0'
           PYTHONUNBUFFERED: '1'
           SKIP_DUMPSYMS: '1'
         run: |
+          if "%GITHUB_REF%"=="refs/heads/feature/desktop" (
+            set "ARIGRAM_TELEGRAM_API_ID=1"
+            set "ARIGRAM_TELEGRAM_API_HASH=00000000000000000000000000000000"
+          )
           if not defined ARIGRAM_TELEGRAM_API_ID exit /b 1
           if not defined ARIGRAM_TELEGRAM_API_HASH exit /b 1
           for /f "usebackq tokens=*" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
@@ -144,16 +152,19 @@ jobs:
           'Keep this folder next to AriGram.exe for a portable profile.' |
             Set-Content portable/AriGramForcePortable/README.txt
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: AriGram-Windows-x64
           path: upstream/out/Release/AriGram.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: AriGram-Installer-x64
           path: artifacts/AriGram-Setup-x64.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: AriGram-Portable-x64
           path: portable

@@ -1,0 +1,136 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -2083,6 +2083,8 @@
+     settings/sections/settings_local_storage.h
+     settings/sections/settings_main.cpp
+     settings/sections/settings_main.h
++    settings/sections/ariguard_message.cpp
++    settings/sections/ariguard_message.h
+     settings/settings_recent_searches.cpp
+     settings/settings_recent_searches.h
+     settings/settings_search.cpp
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -45,6 +45,7 @@
+ #include "main/main_session_settings.h"
+ #include "menu/menu_checked_action.h"
+ #include "settings/cloud_password/settings_cloud_password_input.h"
++#include "settings/sections/ariguard_message.h"
+ #include "settings/sections/settings_advanced.h"
+ #include "settings/sections/settings_business.h"
+ #include "settings/sections/settings_calls.h"
+@@ -865,6 +866,17 @@
+ 				controller->show(Ui::MakeInformBox(message));
+ 			},
+ 		});
++		builder.addButton({
++			.id = u"arigram-guard-message"_q,
++			.title = rpl::single(russian
++				? u"AriGuard: проверить текст из буфера"_q
++				: u"AriGuard: check copied message"_q),
++			.onClick = [=] {
++				const auto clipboard = QGuiApplication::clipboard();
++				const auto text = clipboard ? clipboard->text() : QString();
++				controller->show(Ui::MakeInformBox(AriGuard::DescribeMessage(text, russian)));
++			},
++		});
+ #ifdef Q_OS_WIN
+ 		builder.addButton({
+ 			.id = u"arigram-system-vpn"_q,
+diff --git a/Telegram/SourceFiles/settings/sections/ariguard_message.h b/Telegram/SourceFiles/settings/sections/ariguard_message.h
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/ariguard_message.h
+@@ -0,0 +1,9 @@
++#pragma once
++
++#include <QtCore/QString>
++
++namespace AriGuard {
++
++[[nodiscard]] QString DescribeMessage(const QString &input, bool russian);
++
++} // namespace AriGuard
+diff --git a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+@@ -0,0 +1,76 @@
++#include "settings/sections/ariguard_message.h"
++
++#include <QtCore/QRegularExpression>
++
++namespace AriGuard {
++namespace {
++
++using namespace Qt::StringLiterals;
++
++QRegularExpression Word(const QString &expression) {
++	return QRegularExpression(
++		uR"((?<![\p{L}\p{N}_])(?:)"_s + expression + uR"()(?![\p{L}\p{N}_]))"_s,
++		QRegularExpression::UseUnicodePropertiesOption);
++}
++
++} // namespace
++
++QString DescribeMessage(const QString &input, bool russian) {
++	const auto invalid = russian
++		? u"Скопируйте от 1 до 4000 символов обычного текста."_s
++		: u"Copy between 1 and 4000 characters of plain text."_s;
++	if (input.size() > 4000) {
++		return invalid;
++	}
++	static const auto format = QRegularExpression(uR"(\p{Cf})"_s);
++	auto text = input.normalized(QString::NormalizationForm_KC).toCaseFolded();
++	text.remove(format);
++	if (text.trimmed().isEmpty()) {
++		return invalid;
++	}
++
++	static const auto credentials = Word(
++		uR"((?:send|share|enter|provide|tell me|пришли\p{L}*|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови)\s+)"_s
++		uR"((?:(?:me|your|нам|мне|свой|ваш)\s+){0,2})"_s
++		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+смс|подтверждения|входа)|(?:login|verification|2fa|sms)\s+code|session token|токен\s+сессии))"_s);
++	static const auto giveaway = Word(uR"(mr\.?\s*beast|мистер\s*бист|nitro|telegram\s+premium|розыгрыш\p{L}*|giveaway|приз\p{L}*|reward|prize|выиграл\p{L}*|you\s+won)"_s);
++	static const auto claim = Word(uR"(claim|redeem|забер\p{L}*|получ\p{L}*|активиру\p{L}*|подтверд\p{L}*)"_s);
++	static const auto payment = Word(uR"(pay\s+(?:a\s+)?(?:fee|tax|deposit)|upfront\s+(?:fee|payment)|оплат\p{L}*\s+(?:комисси\p{L}*|налог\p{L}*|депозит\p{L}*)|предоплат\p{L}*)"_s);
++	static const auto urgency = Word(uR"(act\s+now|limited\s+time|last\s+chance|срочно|немедленно|последний\s+шанс|только\s+сегодня)"_s);
++	static const auto executable = Word(uR"((?:download|install|run|скача\p{L}*|установ\p{L}*|запусти\p{L}*)(?![\p{L}\p{N}_])(?s:.{0,80})\.(?:exe|apk|msi|scr|bat|ps1))"_s);
++	static const auto qr = Word(uR"((?:scan|сканиру\p{L}*|отсканиру\p{L}*)(?s:.{0,35})(?<![\p{L}\p{N}_])qr(?![\p{L}\p{N}_])(?s:.{0,45})(?:login|sign\s+in|вход\p{L}*|авторизац\p{L}*))"_s);
++
++	QString details;
++	int signalCount = 0;
++	bool high = false;
++	const auto add = [&](bool found, const QString &ru, const QString &en, bool critical = false) {
++		if (found) {
++			details += u"\n• "_s + (russian ? ru : en);
++			++signalCount;
++			high = high || critical;
++		}
++	};
++	add(credentials.match(text).hasMatch(), u"Запрос пароля, секретной фразы или кода входа."_s,
++		u"Request for a password, recovery phrase or login code."_s, true);
++	add(giveaway.match(text).hasMatch() && claim.match(text).hasMatch(), u"Розыгрыш с предложением забрать приз."_s,
++		u"Giveaway with a request to claim a prize."_s);
++	add(payment.match(text).hasMatch(), u"Предложение внести предоплату или комиссию."_s,
++		u"Request to pay an upfront fee."_s);
++	add(urgency.match(text).hasMatch(), u"Попытка поторопить получателя."_s,
++		u"Pressure to act urgently."_s);
++	add(executable.match(text).hasMatch(), u"Предложение скачать или запустить исполняемый файл."_s,
++		u"Request to download or run an executable."_s, true);
++	add(qr.match(text).hasMatch(), u"Предложение авторизоваться через QR-код."_s,
++		u"Request to sign in using a QR code."_s, true);
++
++	const auto heading = (high || signalCount >= 3)
++		? (russian ? u"Обнаружены серьёзные признаки риска."_s : u"Serious risk indicators found."_s)
++		: signalCount != 0
++		? (russian ? u"Обнаружены признаки, требующие внимания."_s : u"Risk indicators require attention."_s)
++		: (russian ? u"Известных признаков не обнаружено."_s : u"No known indicators found."_s);
++	return heading + details + (russian
++		? u"\nЛокальная проверка не подтверждает безопасность сообщения или личность отправителя."_s
++		: u"\nThis local check does not establish message safety or the sender's identity."_s);
++}
++
++} // namespace AriGuard
