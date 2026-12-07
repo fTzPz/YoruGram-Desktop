@@ -1,0 +1,52 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+index e4983ba..185b707 100644
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -3043,10 +3043,17 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/Telegram PREFIX Resources FILES ${
+ 
+ target_include_directories(Telegram PRIVATE ${src_loc})
+ 
++set(ARIGRAM_SERVICE_ORIGIN "$ENV{ARIGRAM_SERVICE_ORIGIN}" CACHE STRING "AriGram HTTPS service origin")
++if (NOT ARIGRAM_SERVICE_ORIGIN STREQUAL "" AND
++    NOT ARIGRAM_SERVICE_ORIGIN MATCHES "^https://[A-Za-z0-9][A-Za-z0-9.-]*$")
++    message(FATAL_ERROR "ARIGRAM_SERVICE_ORIGIN must be an HTTPS origin without a path or port.")
++endif()
++
+ target_compile_definitions(Telegram
+ PRIVATE
+     TDESKTOP_API_ID=${TDESKTOP_API_ID}
+     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
++    ARIGRAM_SERVICE_ORIGIN="${ARIGRAM_SERVICE_ORIGIN}"
+     G_LOG_DOMAIN="Telegram"
+ )
+ 
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+index ceb7c5b..255f025 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -760,6 +760,25 @@ void Main::setupContent() {
+ 		BuildSectionButtons(builder);
+ 		builder.addSkip();
+ 		const auto russian = (Lang::GetInstance().id() == u"ru"_q);
++		builder.addButton({
++			.id = u"arigram-services"_q,
++			.title = rpl::single(russian
++				? u"Аккаунт и инструменты AriGram"_q
++				: u"AriGram account and tools"_q),
++			.onClick = [=] {
++				const auto origin = QString::fromLatin1(ARIGRAM_SERVICE_ORIGIN);
++				const auto url = QUrl(origin, QUrl::StrictMode);
++				if (!url.isValid() || url.scheme() != u"https"_q || url.host().isEmpty()) {
++					controller->show(Ui::MakeInformBox(russian
++						? u"Адрес сервиса AriGram для этой сборки не настроен."_q
++						: u"The AriGram service URL has not been configured for this build."_q));
++				} else if (!QDesktopServices::openUrl(url)) {
++					controller->show(Ui::MakeInformBox(russian
++						? u"Не удалось открыть AriGram в браузере."_q
++						: u"Could not open AriGram in a browser."_q));
++				}
++			},
++		});
+ 		builder.addButton({
+ 			.id = u"arigram-theme"_q,
+ 			.title = rpl::single(russian
