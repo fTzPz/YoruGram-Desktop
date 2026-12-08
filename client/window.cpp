@@ -1,6 +1,8 @@
 #include "window.h"
+#include "native_pairing.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
@@ -10,6 +12,7 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -17,6 +20,8 @@
 #include <QNetworkProxy>
 #include <QPushButton>
 #include <QSet>
+#include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 
 namespace AriVpnClient {
@@ -30,13 +35,22 @@ QLabel *Label(const QString &text, const char *name = "") {
 }
 }
 
-Window::Window(const QString &origin) : _origin(origin) {
+Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(origin) {
     setWindowTitle(QStringLiteral("AriVPN • AriGram"));
     resize(940, 720);
     setMinimumSize(720, 620);
     _network.setProxy(QNetworkProxy::NoProxy);
 #ifdef Q_OS_WIN
     _corePath = QCoreApplication::applicationDirPath() + QStringLiteral("/core/xray.exe");
+    if (!preview) {
+        _vault = std::make_unique<SubscriptionVault>(
+            QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+        const auto trustedOrigin = NativeOrigin(origin);
+        _pairing = std::make_unique<NativePairing>(trustedOrigin,
+            [this, trustedOrigin](const NativeCredential &credential) {
+                return _vault->saveNative(trustedOrigin, credential);
+            }, [this] { return _vault->removeNative(); });
+    }
 #else
     _corePath = QCoreApplication::applicationDirPath() + QStringLiteral("/core/xray");
 #endif
@@ -77,14 +91,11 @@ Window::Window(const QString &origin) : _origin(origin) {
     header->addLayout(identity);
     header->addStretch();
     const auto account = new QPushButton(QStringLiteral("Мой AriGram ↗"));
-    account->setEnabled(!_origin.isEmpty());
+    account->setEnabled(!NativeOrigin(_origin).isEmpty());
     header->addWidget(account);
     connect(account, &QPushButton::clicked, this, [this] {
-        const auto origin = QUrl(_origin, QUrl::StrictMode);
-        if (origin.isValid() && origin.scheme() == u"https"
-            && origin.userInfo().isEmpty() && origin.path().isEmpty()) {
-            QDesktopServices::openUrl(origin);
-        }
+        const auto origin = NativeOrigin(_origin);
+        if (!origin.isEmpty()) QDesktopServices::openUrl(origin);
     });
     root->addLayout(header);
 
@@ -123,8 +134,23 @@ Window::Window(const QString &origin) : _origin(origin) {
     source->addWidget(_paste);
     source->addWidget(_file);
     root->addLayout(source);
-    _subscriptionLabel = Label(QStringLiteral("Подписка не добавлена. Ключи сохраняются только до закрытия клиента."), "muted");
+    _subscriptionLabel = Label(QStringLiteral("Подписка не добавлена."), "muted");
     root->addWidget(_subscriptionLabel);
+#ifdef Q_OS_WIN
+    _remember = new QCheckBox(QStringLiteral("Сохранить подписку для моей учётной записи Windows"));
+    root->addWidget(_remember);
+    if (_vault && !_vault->available()) {
+        _remember->setToolTip(QStringLiteral("Хранилище недоступно. Закройте другие окна AriVPN и откройте клиент заново."));
+    }
+    const auto pairingRow = new QHBoxLayout;
+    _pairStatus = Label(QString(), "muted");
+    _pairAction = new QPushButton(QStringLiteral("Войти через AriGram"));
+    _pairBrowser = new QPushButton(QStringLiteral("Открыть подтверждение"));
+    pairingRow->addWidget(_pairStatus, 1);
+    pairingRow->addWidget(_pairAction);
+    pairingRow->addWidget(_pairBrowser);
+    root->addLayout(pairingRow);
+#endif
 
     const auto filters = new QHBoxLayout;
     _search = new QLineEdit;
@@ -172,11 +198,35 @@ Window::Window(const QString &origin) : _origin(origin) {
         }
         importData(file.read(1024 * 1024 + 1));
     });
-    connect(_refresh, &QPushButton::clicked, this, [this] { loadUrl(_sourceUrl.toString(QUrl::FullyEncoded)); });
+    connect(_refresh, &QPushButton::clicked, this, [this] {
+#ifdef Q_OS_WIN
+        if (_nativeMode) {
+            _pairing->refresh();
+            return;
+        }
+#endif
+        loadUrl(_sourceUrl.toString(QUrl::FullyEncoded));
+    });
     connect(_forget, &QPushButton::clicked, this, [this] {
+#ifdef Q_OS_WIN
+        if (_vault && _vault->exists() && !_vault->remove()) {
+            showError(QStringLiteral("Не удалось удалить подписку из хранилища Windows."));
+            return;
+        }
+        _subscriptionPayload.clear();
+        const auto blocker = QSignalBlocker(_remember);
+        _remember->setChecked(false);
+#endif
         ++_fetchGeneration;
         _subscription.reset(); _sourceUrl.clear(); _url->clear();
-        _subscriptionLabel->setText(QStringLiteral("Подписка удалена из памяти клиента. Доступ на сервере не отозван."));
+        renderSubscription();
+        auto message = QStringLiteral("Подписка удалена из клиента.");
+#ifdef Q_OS_WIN
+        if (_vault && !_vault->available()) {
+            message = QStringLiteral("Подписка удалена из этого сеанса.");
+        }
+#endif
+        _notice->setText(message + QStringLiteral(" Отозвать доступ можно в кабинете AriGram."));
         rebuildServers(); renderState();
     });
     connect(_search, &QLineEdit::textChanged, this, [this] { rebuildServers(); });
@@ -196,11 +246,74 @@ Window::Window(const QString &origin) : _origin(origin) {
             _engine.stop(); return;
         }
         const auto current = _servers->currentItem();
-        if (!current || !_subscription) return;
+        const auto subscription = activeSubscription();
+        if (!current || !subscription) return;
         const auto index = current->data(Qt::UserRole).toInt();
-        _engine.start(_subscription->profiles[index], _subscription->expiresAt, _corePath,
+        _engine.start(subscription->profiles[index], subscription->expiresAt, _corePath,
             QUrl(QStringLiteral("https://www.gstatic.com/generate_204")));
     });
+#ifdef Q_OS_WIN
+    if (_vault && _vault->exists()) {
+        _remember->setChecked(true);
+        auto saved = _vault->load(_origin, QDateTime::currentSecsSinceEpoch());
+        if (saved) {
+            applySubscription(std::move(saved->imported), saved->source);
+            _notice->setText(QStringLiteral("Подписка восстановлена из хранилища Windows."));
+        } else {
+            showError(QStringLiteral("Сохранённая подписка недоступна или срок истёк. Добавьте действующую подписку или удалите сохранённую."));
+        }
+    }
+    connect(_remember, &QCheckBox::toggled, this, [this](bool remember) {
+        if (!_vault || !_vault->available()) return;
+        const auto saved = remember
+            ? (!_subscription || _vault->save(_subscriptionPayload, _sourceUrl))
+            : _vault->remove();
+        if (!saved) {
+            const auto blocker = QSignalBlocker(_remember);
+            _remember->setChecked(!remember);
+            showError(remember ? QStringLiteral("Не удалось сохранить подписку в хранилище Windows.")
+                : QStringLiteral("Не удалось удалить подписку из хранилища Windows."));
+        } else if (remember) {
+            _notice->setText(_subscription ? QStringLiteral("Подписка сохранена в хранилище Windows.")
+                : QStringLiteral("Следующая добавленная подписка сохранится в хранилище Windows."));
+        } else {
+            _notice->setText(QStringLiteral("Сохранение на этом устройстве отключено."));
+        }
+        renderSubscription();
+        renderState();
+    });
+    if (_pairing) {
+        connect(_pairAction, &QPushButton::clicked, this, &Window::pairingAction);
+        connect(_pairBrowser, &QPushButton::clicked, this, [this] {
+            const auto verification = _pairing->verificationUrl();
+            if (!verification.isEmpty() && !QDesktopServices::openUrl(verification)) {
+                showError(QStringLiteral("Не удалось открыть кабинет в системном браузере."));
+            }
+        });
+        connect(_pairing.get(), &NativePairing::changed, this, [this] {
+            const auto useNative = _pairing->state() != NativePairing::State::SignedOut;
+            if (useNative != _nativeMode) {
+                _nativeMode = useNative;
+                renderSubscription();
+                rebuildCountries();
+                rebuildServers();
+            }
+            renderState();
+        });
+        connect(_pairing.get(), &NativePairing::subscriptionChanged, this, [this] {
+            _engine.stop();
+            renderSubscription();
+            rebuildCountries();
+            rebuildServers();
+            renderState();
+        });
+        if (_vault->hasNative()) {
+            auto saved = _vault->loadNative(NativeOrigin(_origin));
+            if (saved && _pairing->configured()) _pairing->restore(std::move(*saved));
+            else _unreadablePairing = true;
+        }
+    }
+#endif
     renderState();
 }
 
@@ -213,7 +326,7 @@ void Window::importData(const QByteArray &data) {
         showError(QStringLiteral("Нужна действующая подписка AriVPN JSON или VLESS + REALITY + Vision ссылка. Текущая подписка сохранена."));
         return;
     }
-    applySubscription(std::move(*subscription), {});
+    acceptSubscription({std::move(*subscription), trimmed}, {});
 }
 
 void Window::loadUrl(const QString &input) {
@@ -242,44 +355,90 @@ void Window::loadUrl(const QString &input) {
     const auto generation = ++_fetchGeneration;
     renderState();
     _notice->setText(QStringLiteral("Загружается подписка с %1…").arg(url.host()));
-    FetchSubscription(&_network, url, [this, url, generation](std::optional<Subscription> result, const QString &error) {
+    FetchSubscription(&_network, url, [this, url, generation](std::optional<ImportedSubscription> result, const QString &error) {
         if (generation != _fetchGeneration) return;
         _loading = false;
-        if (result) applySubscription(std::move(*result), url);
+        if (result) acceptSubscription(std::move(*result), url);
         else showError(error + QStringLiteral(" Текущая подписка сохранена."));
         renderState();
     });
 }
 
-void Window::applySubscription(Subscription subscription, const QUrl &source) {
-    _subscription = std::move(subscription);
+void Window::acceptSubscription(ImportedSubscription imported, const QUrl &source) {
+#ifdef Q_OS_WIN
+    if (_remember->isChecked() && (!_vault || !_vault->save(imported.payload, source))) {
+        showError(QStringLiteral("Не удалось сохранить новую подписку в хранилище Windows."));
+        return;
+    }
+#endif
+    applySubscription(std::move(imported), source);
+}
+
+void Window::applySubscription(ImportedSubscription imported, const QUrl &source) {
+    _subscription = std::move(imported.subscription);
     _sourceUrl = source;
-    const auto expires = _subscription->expiresAt
-        ? QStringLiteral("доступ до %1").arg(QDateTime::fromSecsSinceEpoch(_subscription->expiresAt).toLocalTime().toString(QStringLiteral("dd.MM.yyyy HH:mm")))
-        : QStringLiteral("срок не указан в VLESS-ссылке");
-    _subscriptionLabel->setText(QStringLiteral("%1 · %2 узлов · %3 · только в памяти")
-        .arg(_subscription->title).arg(_subscription->profiles.size()).arg(expires));
+#ifdef Q_OS_WIN
+    _subscriptionPayload = std::move(imported.payload);
+#endif
+    renderSubscription();
+    rebuildCountries();
+    _notice->setText(QStringLiteral("Подписка добавлена. Выберите сервер и подключите прокси для нужных приложений."));
+    rebuildServers(); renderState();
+}
+
+const Subscription *Window::activeSubscription() const {
+#ifdef Q_OS_WIN
+    if (_nativeMode) {
+        const auto &native = _pairing->subscription();
+        return native ? &*native : nullptr;
+    }
+#endif
+    return _subscription ? &*_subscription : nullptr;
+}
+
+void Window::rebuildCountries() {
     _country->blockSignals(true);
     _country->clear();
     _country->addItem(QStringLiteral("Все страны"), QString());
     auto countries = QSet<QString>();
-    for (const auto &profile : _subscription->profiles) if (!profile.country.isEmpty()) countries.insert(profile.country);
+    if (const auto subscription = activeSubscription()) {
+        for (const auto &profile : subscription->profiles) {
+            if (!profile.country.isEmpty()) countries.insert(profile.country);
+        }
+    }
     auto sorted = countries.values(); sorted.sort();
     for (const auto &country : sorted) _country->addItem(country, country);
     _country->blockSignals(false);
-    _notice->setText(QStringLiteral("Подписка добавлена. Выберите сервер и подключите прокси для нужных приложений."));
-    rebuildServers(); renderState();
+}
+
+void Window::renderSubscription() {
+    const auto subscription = activeSubscription();
+    if (!subscription) {
+        _subscriptionLabel->setText(QStringLiteral("Подписка не добавлена."));
+        return;
+    }
+    const auto expires = subscription->expiresAt
+        ? QStringLiteral("доступ до %1").arg(QDateTime::fromSecsSinceEpoch(subscription->expiresAt).toLocalTime().toString(QStringLiteral("dd.MM.yyyy HH:mm")))
+        : QStringLiteral("срок не указан в VLESS-ссылке");
+    auto storage = QStringLiteral("только в памяти");
+#ifdef Q_OS_WIN
+    if (_nativeMode) storage = QStringLiteral("из кабинета AriGram");
+    else if (_remember->isChecked()) storage = QStringLiteral("сохранена в Windows");
+#endif
+    _subscriptionLabel->setText(QStringLiteral("%1 · %2 узлов · %3 · %4")
+        .arg(subscription->title).arg(subscription->profiles.size()).arg(expires, storage));
 }
 
 void Window::rebuildServers() {
     _servers->clear();
     _emptyServers->setVisible(true);
-    _emptyServers->setText(_subscription
+    const auto subscription = activeSubscription();
+    _emptyServers->setText(subscription
         ? QStringLiteral("Нет серверов по выбранному фильтру")
         : QStringLiteral("Добавьте подписку, чтобы выбрать сервер"));
-    if (!_subscription) return;
-    for (auto i = 0; i < _subscription->profiles.size(); ++i) {
-        const auto &profile = _subscription->profiles[i];
+    if (!subscription) return;
+    for (auto i = 0; i < subscription->profiles.size(); ++i) {
+        const auto &profile = subscription->profiles[i];
         if (!profile.name.contains(_search->text(), Qt::CaseInsensitive)
             || (!_country->currentData().toString().isEmpty()
                 && _country->currentData().toString() != profile.country)) continue;
@@ -298,14 +457,24 @@ void Window::renderState() {
     const auto active = state == Engine::State::Starting || state == Engine::State::Verifying
         || state == Engine::State::Ready || state == Engine::State::Stopping;
     const auto available = !active && !_loading;
-    _paste->setEnabled(available); _file->setEnabled(available); _fetch->setEnabled(available);
-    _url->setEnabled(available); _refresh->setEnabled(available && !_sourceUrl.isEmpty());
-    _forget->setEnabled(available && _subscription.has_value());
+    auto canImport = available;
+    auto canRefresh = available && !_sourceUrl.isEmpty();
+    auto canForget = _subscription.has_value();
+#ifdef Q_OS_WIN
+    canImport = canImport && !_nativeMode;
+    if (_nativeMode) canRefresh = available && _pairing->state() == NativePairing::State::SignedIn && !_pairing->busy();
+    _remember->setEnabled(canImport && _vault && _vault->available());
+    canForget = !_nativeMode && (canForget || (_vault && _vault->exists()));
+    renderPairing();
+#endif
+    _paste->setEnabled(canImport); _file->setEnabled(canImport); _fetch->setEnabled(canImport);
+    _url->setEnabled(canImport); _refresh->setEnabled(canRefresh);
+    _forget->setEnabled(available && canForget);
     _core->setEnabled(available); _servers->setEnabled(available);
     _search->setEnabled(available); _country->setEnabled(available);
     _connect->setText(active ? QStringLiteral("Отключить") : QStringLiteral("Подключить"));
     _connect->setEnabled(!_loading && state != Engine::State::Stopping
-        && (active || (_subscription && _servers->currentItem())));
+        && (active || (activeSubscription() && _servers->currentItem())));
     _copy->setEnabled(state == Engine::State::Ready);
     _status->setText(state == Engine::State::Ready ? QStringLiteral("Защищённый прокси работает")
         : state == Engine::State::Starting || state == Engine::State::Verifying ? QStringLiteral("Подключение")
@@ -316,6 +485,80 @@ void Window::renderState() {
         ? QStringLiteral("HTTPS: %1 мс · 127.0.0.1:%2").arg(_engine.latency()).arg(_engine.port())
         : QStringLiteral("HTTPS — не измерено"));
 }
+
+#ifdef Q_OS_WIN
+void Window::renderPairing() {
+    using State = NativePairing::State;
+    if (!_pairing) {
+        _pairAction->setEnabled(false);
+        _pairBrowser->hide();
+        return;
+    }
+    const auto state = _pairing->state();
+    const auto idle = _engine.state() == Engine::State::Idle || _engine.state() == Engine::State::Failed;
+    auto description = _pairing->message();
+    auto action = QStringLiteral("Войти через AriGram");
+    auto enabled = false;
+    if (state == State::SignedOut) {
+        enabled = idle && !_loading && _vault && _vault->available() && (_unreadablePairing || _pairing->canStart());
+        if (_unreadablePairing) {
+            description = QStringLiteral("Сохранённый вход недоступен. Отзыв профиля доступен в кабинете.");
+            action = QStringLiteral("Удалить вход с ПК");
+        } else if (description.isEmpty()) {
+            if (!_vault->available()) {
+                description = QStringLiteral("Хранилище входа недоступно. Проверьте, открыто ли другое окно AriVPN.");
+            } else {
+                description = _pairing->configured() ? QStringLiteral("Вход активирует профиль AriGram. Токен сохраняется для вашей учётной записи Windows.")
+                    : QStringLiteral("Вход станет доступен после подключения кабинета AriGram.");
+            }
+        }
+    } else if (state == State::Starting || state == State::Waiting) {
+        action = QStringLiteral("Отменить вход");
+        enabled = _pairing->canCancel();
+        if (!_pairing->code().isEmpty()) description.prepend(_pairing->code() + QStringLiteral(" · "));
+    } else if (state == State::Canceling) {
+        action = QStringLiteral("Повторить отмену");
+        enabled = _pairing->canCancel();
+    } else if (state == State::SignedIn || state == State::Revoking) {
+        action = state == State::SignedIn ? QStringLiteral("Выйти и отозвать профиль") : QStringLiteral("Повторить отзыв");
+        enabled = !_pairing->busy();
+    }
+    _pairStatus->setText(description);
+    _pairAction->setText(action);
+    _pairAction->setEnabled(enabled);
+    _pairBrowser->setVisible(!_pairing->verificationUrl().isEmpty());
+}
+
+void Window::pairingAction() {
+    using State = NativePairing::State;
+    const auto state = _pairing->state();
+    if (state == State::Starting || state == State::Waiting || state == State::Canceling) {
+        _pairing->cancel();
+    } else if (state == State::SignedIn || state == State::Revoking) {
+        _engine.stop();
+        _pairing->signOut();
+    } else if (_unreadablePairing) {
+        if (_vault->removeNative()) {
+            _unreadablePairing = false;
+            showError(QStringLiteral("Запись удалена с ПК. Отозвать профиль можно в кабинете AriGram."));
+            renderState();
+        } else {
+            showError(QStringLiteral("Не удалось удалить запись из хранилища Windows."));
+        }
+    } else if (_pairing->canStart()) {
+        bool accepted = false;
+        const auto name = QInputDialog::getText(this, QStringLiteral("Вход через AriGram"),
+            QStringLiteral("Имя профиля в кабинете (до 64 символов)"), QLineEdit::Normal,
+            QStringLiteral("AriVPN Windows"), &accepted).trimmed();
+        if (!accepted) return;
+        if (name.isEmpty() || name.size() > 64) {
+            showError(QStringLiteral("Укажите имя профиля из 1–64 символов."));
+            return;
+        }
+        _pairing->start(name);
+    }
+}
+#endif
 
 void Window::showError(const QString &message) {
     _notice->setText(message);

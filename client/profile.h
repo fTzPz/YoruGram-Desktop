@@ -22,19 +22,27 @@ struct Profile {
     QString serverName;
     QString publicKey;
     QString shortId;
+    bool operator==(const Profile &) const = default;
 };
 
 struct Subscription {
     QString title;
     qint64 expiresAt = 0;
     QList<Profile> profiles;
+    bool operator==(const Subscription &) const = default;
+};
+
+struct ImportedSubscription {
+    Subscription subscription;
+    QByteArray payload;
 };
 
 std::optional<Profile> ParseVless(const QString &uri);
 std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now);
+std::optional<Subscription> ParseNativeSubscription(const QByteArray &data, qint64 now);
 QUrl SubscriptionUrl(const QString &input, const QString &origin);
 void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
-    std::function<void(std::optional<Subscription>, QString)> done);
+    std::function<void(std::optional<ImportedSubscription>, QString)> done);
 QByteArray XrayConfiguration(const Profile &profile, quint16 port,
     const QString &user, const QString &password);
 

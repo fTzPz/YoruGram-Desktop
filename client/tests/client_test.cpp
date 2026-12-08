@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "native_pairing.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
@@ -10,6 +11,10 @@
 #include <QTextStream>
 #include <QTimer>
 #include <iostream>
+#ifdef Q_OS_WIN
+#include "subscription_vault.h"
+#include <QTemporaryDir>
+#endif
 
 using namespace AriVpnClient;
 
@@ -103,6 +108,26 @@ int main(int argc, char **argv) {
     repeated = bytes; repeated.replace("\"version\":1", "\"version\":1,\"ver\\u0073ion\":1");
     check(!ParseSubscription(repeated, now), "escaped duplicate JSON keys");
     check(!ParseSubscription(QByteArray(1024 * 1024 + 1, ' '), now), "document bound");
+    auto nativeServer = server;
+    nativeServer.remove("uri");
+    nativeServer.insert("host", QStringLiteral("2001:db8::1"));
+    nativeServer.insert("port", 443);
+    nativeServer.insert("uuid", profile->uuid);
+    nativeServer.insert("server_name", profile->serverName);
+    nativeServer.insert("public_key", profile->publicKey);
+    nativeServer.insert("short_id", profile->shortId);
+    nativeServer.insert("fingerprint", QStringLiteral("chrome"));
+    nativeServer.insert("flow", QStringLiteral("xtls-rprx-vision"));
+    auto nativeDocument = document;
+    nativeDocument.insert("servers", QJsonArray{nativeServer});
+    const auto nativeBytes = QJsonDocument(nativeDocument).toJson(QJsonDocument::Compact);
+    const auto native = ParseNativeSubscription(nativeBytes, now);
+    check(native && native->profiles.first().host == u"2001:db8::1", "native manifest direct IPv6 fields");
+    check(!ParseNativeSubscription(nativeBytes, now + 3601), "native manifest expiry");
+    check(!ParseNativeSubscription(bytes, now) && !ParseSubscription(nativeBytes, now), "native and legacy wire formats are distinct");
+    nativeServer.insert("port", 443.5);
+    nativeDocument.insert("servers", QJsonArray{nativeServer});
+    check(!ParseNativeSubscription(QJsonDocument(nativeDocument).toJson(), now), "fractional native port rejected");
     const auto origin = QStringLiteral("https://vpn.example");
     const auto link = origin + QStringLiteral("/v1/vpn/sub/") + QString(43, u'A');
     check(!SubscriptionUrl(link, origin).isEmpty(), "own subscription URL");
@@ -113,6 +138,79 @@ int main(int argc, char **argv) {
     check(SubscriptionUrl(link + "#secret", origin).isEmpty(), "URL fragment");
     check(SubscriptionUrl(QString(link).replace("https://", "http://"), origin).isEmpty(), "cleartext URL");
     check(SubscriptionUrl(QString(link).replace("https://", "https://user:pass@"), origin).isEmpty(), "URL credentials");
+    const auto originWithPort = QStringLiteral("https://vpn.example:8443");
+    const auto linkWithPort = QString(link).replace(origin, originWithPort);
+    check(!SubscriptionUrl(linkWithPort, originWithPort).isEmpty() && SubscriptionUrl(linkWithPort, origin).isEmpty(),
+        "legacy subscription requires exact explicitly configured port");
+    check(!NativeOrigin(originWithPort).isEmpty() && NativeOrigin(origin + '/').isEmpty()
+        && NativeOrigin(origin + "?ignore=1").isEmpty() && NativeOrigin(originWithPort + '0').isEmpty()
+        && NativeOrigin(QStringLiteral("https://user@vpn.example")).isEmpty(), "native origin exact HTTPS authority");
+#ifdef Q_OS_WIN
+    const auto directory = QTemporaryDir();
+    check(directory.isValid(), "temporary vault directory");
+    if (directory.isValid()) {
+        const auto path = directory.filePath(QStringLiteral("subscription.dpapi"));
+        const auto url = SubscriptionUrl(link, origin);
+        {
+            const auto vault = SubscriptionVault(directory.path());
+            check(vault.available() && !vault.exists(), "vault initially empty");
+            check(vault.save(bytes, url), "DPAPI save");
+            auto encrypted = QFile(path);
+            const auto opened = encrypted.open(QIODevice::ReadOnly);
+            const auto ciphertext = encrypted.readAll();
+            encrypted.close();
+            check(opened && !ciphertext.isEmpty() && !ciphertext.contains(link.toUtf8())
+                && !ciphertext.contains(profile->uuid.toUtf8()), "credentials absent in file bytes");
+            const auto other = SubscriptionVault(directory.path());
+            check(!other.available() && !other.remove(), "second window cannot delete vault");
+            check(!vault.save(QByteArray(1024 * 1024 + 1, 'x'), url), "oversized write rejected");
+        }
+        const auto vault = SubscriptionVault(directory.path());
+        const auto restored = vault.load(origin, now);
+        check(restored && restored->imported.payload == bytes && restored->source == url,
+            "same account restores manifest and refresh URL");
+        check(vault.load(QString(), now).has_value(), "manually approved source restores without configured origin");
+        check(!vault.load(QStringLiteral("https://other.example"), now), "changed service origin rejected");
+        check(!vault.load(origin, now + 3601), "expired saved manifest rejected");
+        check(vault.save(uri.toUtf8(), {}), "offline profile replaces saved HTTPS subscription");
+        const auto offline = vault.load(origin, now);
+        check(offline && offline->source.isEmpty() && offline->imported.payload == uri.toUtf8(),
+            "offline profile has no previous refresh URL");
+        auto corrupted = QFile(path);
+        const auto rewritten = corrupted.open(QIODevice::ReadWrite) && corrupted.seek(corrupted.size() / 2);
+        const auto value = corrupted.read(1);
+        const auto modified = rewritten && !value.isEmpty() && corrupted.seek(corrupted.pos() - 1)
+            && corrupted.write(QByteArray(1, char(value.front() ^ 0x7f))) == 1;
+        corrupted.close();
+        check(modified && !vault.load(origin, now), "modified ciphertext rejected");
+        check(vault.remove() && !vault.exists() && !vault.load(origin, now) && vault.remove(),
+            "forget removes the file and is idempotent");
+        const auto token = QByteArray(32, 't').toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const auto trustedOrigin = NativeOrigin(originWithPort);
+        check(vault.saveNative(trustedOrigin, {token, false}) && vault.hasNative() && !vault.exists(),
+            "native bearer uses separate DPAPI file");
+        auto nativeFile = QFile(directory.filePath(QStringLiteral("pairing.dpapi")));
+        const auto nativeOpened = nativeFile.open(QIODevice::ReadOnly);
+        const auto encryptedBearer = nativeFile.readAll();
+        nativeFile.close();
+        const auto credential = vault.loadNative(trustedOrigin);
+        check(nativeOpened && !encryptedBearer.isEmpty() && !encryptedBearer.contains(token)
+            && credential && credential->token == token && !credential->revoking, "native token stored encrypted");
+        check(!vault.loadNative(NativeOrigin(origin)), "native bearer cannot restore at another port");
+        check(vault.saveNative(trustedOrigin, {token, true}), "store pending revocation before network request");
+        const auto revoking = vault.loadNative(trustedOrigin);
+        check(revoking && revoking->revoking && vault.removeNative() && !vault.hasNative(),
+            "revocation intent survives restart and can then be removed");
+        const auto proof = QByteArray(32, 'p').toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        check(vault.saveNative(trustedOrigin, {token, false, proof}), "save cancellation intent separately from sign-out");
+        const auto canceling = vault.loadNative(trustedOrigin);
+        check(canceling && canceling->token == token && canceling->cancellationProof == proof && !canceling->revoking,
+            "cancellation proof and bearer survive restart together");
+        check(!vault.saveNative(trustedOrigin, {token, true, proof})
+            && !vault.saveNative(trustedOrigin, {token, false, QByteArray("bad")}), "invalid cancellation state rejected");
+        check(vault.removeNative() && !vault.hasNative(), "confirmed cancellation removes checkpoint");
+    }
+#endif
     const auto config = QJsonDocument::fromJson(XrayConfiguration(*profile, 12345,
         QStringLiteral("local-user"), QStringLiteral("local-password"))).object();
     check(config.value("inbounds").toArray()[0].toObject().value("listen").toString() == u"127.0.0.1", "loopback listener");

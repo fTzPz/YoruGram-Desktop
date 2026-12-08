@@ -2,7 +2,12 @@
 
 #include "engine.h"
 #include <QWidget>
+#ifdef Q_OS_WIN
+#include "subscription_vault.h"
+#include <memory>
+#endif
 
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -13,19 +18,38 @@ namespace AriVpnClient {
 
 class Window final : public QWidget {
 public:
-    explicit Window(const QString &origin);
+    explicit Window(const QString &origin, bool preview = false);
 private:
     void importData(const QByteArray &data);
     void loadUrl(const QString &input);
-    void applySubscription(Subscription subscription, const QUrl &source);
+    void acceptSubscription(ImportedSubscription imported, const QUrl &source);
+    void applySubscription(ImportedSubscription imported, const QUrl &source);
+    const Subscription *activeSubscription() const;
+    void renderSubscription();
+    void rebuildCountries();
     void rebuildServers();
     void renderState();
     void showError(const QString &message);
     void copyProxy();
+#ifdef Q_OS_WIN
+    void renderPairing();
+    void pairingAction();
+#endif
     QString _origin;
     QString _corePath;
     QUrl _sourceUrl;
     std::optional<Subscription> _subscription;
+#ifdef Q_OS_WIN
+    std::unique_ptr<SubscriptionVault> _vault;
+    std::unique_ptr<NativePairing> _pairing;
+    QByteArray _subscriptionPayload;
+    QCheckBox *_remember = nullptr;
+    QLabel *_pairStatus = nullptr;
+    QPushButton *_pairAction = nullptr;
+    QPushButton *_pairBrowser = nullptr;
+    bool _nativeMode = false;
+    bool _unreadablePairing = false;
+#endif
     QNetworkAccessManager _network;
     Engine _engine;
     QLabel *_status = nullptr;
