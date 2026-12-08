@@ -200,7 +200,7 @@ new file mode 100644
 +
 +	static const auto newline = QRegularExpression(uR"(\r\n|\r|\n)"_s);
 +	static const auto invite = QRegularExpression(
-+		uR"((?:^|[\s\p{Z}(\[])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
++		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
 +		QRegularExpression::CaseInsensitiveOption);
 +	const auto normalized = Fold(text);
 +	auto result = Result();

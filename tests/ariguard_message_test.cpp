@@ -1,0 +1,44 @@
+#include "settings/sections/ariguard_message.h"
+
+#include <iostream>
+
+namespace {
+
+using namespace Qt::StringLiterals;
+
+bool Expect(const QString &text, const QString &heading) {
+	const auto result = AriGuard::DescribeMessage(text, false);
+	if (result.startsWith(heading)) {
+		return true;
+	}
+	std::cerr << "Unexpected AriGuard result for: " << text.toStdString() << '\n';
+	return false;
+}
+
+} // namespace
+
+int main() {
+	const auto high = u"Serious risk indicators found."_s;
+	const auto clear = u"No known indicators found."_s;
+	const auto invalid = u"Copy between 1 and 4000 characters of plain text."_s;
+	const auto checks = {
+		Expect(u"send your password"_s, high),
+		Expect(u"send\u00a0your\u00a0password"_s, high),
+		Expect(u"send\u2028your\u2029password"_s, high),
+		Expect(u"send\u0085your\u0085password"_s, high),
+		Expect(u"пришли\u2028мне\u2029пароль"_s, high),
+		Expect(u"send your pa\u200bssword"_s, high),
+		Expect(u"ＳＥＮＤ　ＹＯＵＲ　ＰＡＳＳＷＯＲＤ"_s, high),
+		Expect(u"Never send passwords to strangers."_s, clear),
+		Expect(u"Your password was changed successfully."_s, clear),
+		Expect(u"resend your passwordless invitation"_s, clear),
+		Expect(u"\u2028\u2029\u00a0"_s, invalid),
+		Expect(QString(4001, u'x'), invalid),
+	};
+	for (const auto passed : checks) {
+		if (!passed) {
+			return 1;
+		}
+	}
+	std::cout << checks.size() << " offline message checks passed\n";
+}

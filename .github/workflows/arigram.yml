@@ -50,6 +50,10 @@ jobs:
     runs-on: windows-2025
     environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
     timeout-minutes: 330
+    env:
+      ARIGRAM_CONFIGURATION: ${{ github.ref == 'refs/heads/main' && 'Release' || 'Debug' }}
+      ARIGRAM_MSVC: '14.44'
+      ARIGRAM_WINDOWS_SDK: '10.0.26100.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +64,59 @@ jobs:
       - name: Checkout the client with submodules
         shell: bash
         run: bash checkout-upstream.sh upstream --submodules
-      - name: Build Windows x64 Release
+      - name: Locate the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          if (!(Test-Path -LiteralPath $vcvars)) { throw 'vcvars64.bat was not found.' }
+          "ARIGRAM_VCVARS=$vcvars" >> $env:GITHUB_ENV
+      - name: Restore Windows dependencies
+        id: windows-dependency-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ github.workspace }}/Libraries/win64
+            ${{ github.workspace }}/ThirdParty
+          key: windows-x64-${{ env.ARIGRAM_MSVC }}-sdk-${{ env.ARIGRAM_WINDOWS_SDK }}-${{ env.ARIGRAM_CONFIGURATION }}-${{ hashFiles('upstream.lock', 'upstream/Telegram/build/prepare/**', 'upstream/Telegram/build/qt_version.py') }}
+      - name: Prepare Windows dependencies
+        working-directory: upstream
+        shell: cmd
+        timeout-minutes: 270
+        env:
+          CARGO_INCREMENTAL: '0'
+          PYTHONUNBUFFERED: '1'
+          SKIP_DUMPSYMS: '1'
+        run: |
+          call "%ARIGRAM_VCVARS%" %ARIGRAM_WINDOWS_SDK% -vcvars_ver=%ARIGRAM_MSVC%
+          if errorlevel 1 exit /b 1
+          if "%ARIGRAM_CONFIGURATION%"=="Debug" (
+            call Telegram\build\prepare\win.bat skip-release silent
+          ) else (
+            call Telegram\build\prepare\win.bat silent
+          )
+          if errorlevel 1 exit /b 1
+      - name: Verify Windows dependency cache directories
+        shell: pwsh
+        run: |
+          # Upstream prepare.py places dependencies beside the upstream checkout.
+          foreach ($relative in @('Libraries/win64/cache_keys', 'ThirdParty/cache_keys')) {
+            $folder = Join-Path $env:GITHUB_WORKSPACE $relative
+            if (!(Test-Path -LiteralPath $folder -PathType Container)) {
+              throw "Prepared dependency cache was not found: $relative"
+            }
+          }
+      - name: Save Windows dependencies before building the client
+        if: steps.windows-dependency-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ github.workspace }}/Libraries/win64
+            ${{ github.workspace }}/ThirdParty
+          key: ${{ steps.windows-dependency-cache.outputs.cache-primary-key }}
+      - name: Build Windows x64 client
         working-directory: upstream
         shell: cmd
         env:
@@ -77,24 +133,22 @@ jobs:
           )
           if not defined ARIGRAM_TELEGRAM_API_ID exit /b 1
           if not defined ARIGRAM_TELEGRAM_API_HASH exit /b 1
-          for /f "usebackq tokens=*" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
-          if not defined VS_PATH exit /b 1
-          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44
-          if errorlevel 1 exit /b 1
-          if not exist ..\Libraries mkdir ..\Libraries
-          if not exist ..\ThirdParty mkdir ..\ThirdParty
-          call Telegram\build\prepare\win.bat silent
+          call "%ARIGRAM_VCVARS%" %ARIGRAM_WINDOWS_SDK% -vcvars_ver=%ARIGRAM_MSVC%
           if errorlevel 1 exit /b 1
           pushd Telegram
-          call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+          if "%ARIGRAM_CONFIGURATION%"=="Debug" (
+            call configure.bat x64 -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_ENABLE_LTO=OFF -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+          ) else (
+            call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+          )
           if errorlevel 1 exit /b 1
           popd
           set "_CL_=/MP1"
-          cmake --build out --config Release --target Telegram --parallel 1
+          cmake --build out --config %ARIGRAM_CONFIGURATION% --target Telegram --parallel 1
       - name: Verify the AriGram executable
         shell: pwsh
         run: |
-          $file = Get-Item -ErrorAction Stop upstream/out/Release/AriGram.exe
+          $file = Get-Item -ErrorAction Stop "upstream/out/$env:ARIGRAM_CONFIGURATION/AriGram.exe"
           if ($file.VersionInfo.ProductName -ne 'AriGram') {
             throw 'Unexpected Windows product name.'
           }
@@ -111,7 +165,7 @@ jobs:
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 was not found.' }
-          & $iscc /Qp AriGram.iss
+          & $iscc /Qp "/DBuildConfiguration=$env:ARIGRAM_CONFIGURATION" AriGram.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install and launch the x64 candidate
         shell: pwsh
@@ -124,7 +178,7 @@ jobs:
           )
           if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
           $installed = Get-Item (Join-Path $folder 'AriGram.exe')
-          $built = Get-Item upstream/out/Release/AriGram.exe
+          $built = Get-Item "upstream/out/$env:ARIGRAM_CONFIGURATION/AriGram.exe"
           if ((Get-FileHash $installed.FullName).Hash -ne (Get-FileHash $built.FullName).Hash) {
             throw 'The installer contains a different executable.'
           }
