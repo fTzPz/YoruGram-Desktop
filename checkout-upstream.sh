@@ -30,6 +30,8 @@ git -C "$destination" apply --check "$root/patches/arivpn-client-launch.patch"
 git -C "$destination" apply "$root/patches/arivpn-client-launch.patch"
 git -C "$destination" apply --check "$root/patches/windows-low-memory.patch"
 git -C "$destination" apply "$root/patches/windows-low-memory.patch"
+git -C "$destination" apply --check "$root/patches/local-safety.patch"
+git -C "$destination" apply "$root/patches/local-safety.patch"
 git -C "$destination" diff --check
 if [[ "${2:-}" == "--submodules" ]]; then
     git -C "$destination" submodule update --init --recursive

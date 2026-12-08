@@ -1,0 +1,77 @@
+diff --git a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+index 610b107..5a8ae17 100644
+--- a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
++++ b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+@@ -13,6 +13,22 @@ QRegularExpression Word(const QString &expression) {
+ 		QRegularExpression::UseUnicodePropertiesOption);
+ }
+ 
++QRegularExpression Request(const QString &expression) {
++	return Word(
++		uR"((?:(never|do\s+not|don['’]t|никогда\s+не|не)\s+)?(?:)"_s
++		+ expression + u")"_s);
++}
++
++bool HasRequest(const QRegularExpression &pattern, const QString &text) {
++	auto matches = pattern.globalMatch(text);
++	while (matches.hasNext()) {
++		if (matches.next().capturedStart(1) < 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ } // namespace
+ 
+ QString DescribeMessage(const QString &input, bool russian) {
+@@ -29,10 +45,18 @@ QString DescribeMessage(const QString &input, bool russian) {
+ 		return invalid;
+ 	}
+ 
+-	static const auto credentials = Word(
++	static const auto requestFillers = uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s;
++	static const auto credentials = Request(
+ 		uR"((?:send|share|enter|provide|tell me|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
+-		uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s
+-		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
++		+ requestFillers
++		+ uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии)"
++		uR"(|cvv2?|cvc2?|card(?:['’]s)?\s+security\s+code|код\s+безопасности\s+карты))"_s);
++	static const auto remoteAccess = Request(
++		uR"((?:download|install|open|start|run|launch|скача\p{L}*|установ\p{L}*|открой\p{L}*|запусти\p{L}*)\s+)"
++		uR"((?:(?:the|app|application|приложение|программу)\s+){0,3})"
++		uR"((?:anydesk|teamviewer|rustdesk|анидеск|тимвьювер|растдеск))"
++		uR"(|(?:grant|give|allow|provide|предостав\p{L}*|разреш\p{L}*|открой\p{L}*)\s+)"_s
++		+ requestFillers + uR"((?:remote\s+access|удал[её]нн\p{L}*\s+доступ))"_s);
+ 	static const auto giveaway = Word(uR"(mr\.?\s*beast|мистер\s*бист|nitro|telegram\s+premium|розыгрыш\p{L}*|giveaway|приз\p{L}*|reward|prize|выиграл\p{L}*|you\s+won)"_s);
+ 	static const auto claim = Word(uR"(claim|redeem|забер\p{L}*|получ\p{L}*|активиру\p{L}*|подтверд\p{L}*)"_s);
+ 	static const auto payment = Word(uR"(pay\s+(?:a\s+)?(?:fee|tax|deposit)|upfront\s+(?:fee|payment)|оплат\p{L}*\s+(?:комисси\p{L}*|налог\p{L}*|депозит\p{L}*)|предоплат\p{L}*)"_s);
+@@ -50,8 +74,10 @@ QString DescribeMessage(const QString &input, bool russian) {
+ 			high = high || critical;
+ 		}
+ 	};
+-	add(credentials.match(text).hasMatch(), u"Запрос пароля, секретной фразы или кода входа."_s,
+-		u"Request for a password, recovery phrase or login code."_s, true);
++	add(HasRequest(credentials, text), u"Запрос пароля, секретной фразы, кода входа или кода безопасности карты."_s,
++		u"Request for a password, recovery phrase, login code or card security code."_s, true);
++	add(HasRequest(remoteAccess, text), u"Запрос удалённого доступа или использования программы удалённого управления."_s,
++		u"Request for remote access or use of remote-control software."_s);
+ 	add(giveaway.match(text).hasMatch() && claim.match(text).hasMatch(), u"Розыгрыш с предложением забрать приз."_s,
+ 		u"Giveaway with a request to claim a prize."_s);
+ 	add(payment.match(text).hasMatch(), u"Предложение внести предоплату или комиссию."_s,
+diff --git a/Telegram/SourceFiles/settings/sections/arimoderation.cpp b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
+index 1cad16e..99823de 100644
+--- a/Telegram/SourceFiles/settings/sections/arimoderation.cpp
++++ b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
+@@ -34,8 +34,9 @@ Result Inspect(const QString &text, const QString &rules, bool checkInvites) {
+ 	}
+ 
+ 	static const auto newline = QRegularExpression(uR"(\r\n|[\r\n\x{0085}\x{2028}\x{2029}])"_s);
++	// A numeric t.me/+ token opens a phone-number profile.
+ 	static const auto invite = QRegularExpression(
+-		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
++		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+(?![0-9]+(?![a-z0-9_-])))|tg://join\?invite=)[a-z0-9_-]+)"_s,
+ 		QRegularExpression::CaseInsensitiveOption);
+ 	auto result = Result();
+ 	auto seen = QSet<QString>();
