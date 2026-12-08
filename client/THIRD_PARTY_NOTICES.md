@@ -32,8 +32,8 @@ system. It does not execute downloaded files. The application checks the
 executable hash again before launch. The installation directory must remain
 trusted; updates require a new reviewed release and pin.
 
-No Wintun driver is bundled. This development client supplies a local,
-authenticated SOCKS5 proxy, not a system-wide Windows tunnel.
+The ordinary proxy package does not bundle Wintun. It supplies a local,
+authenticated SOCKS5 proxy. The optional system-service candidate is described below.
 
 ## Optional Windows system service candidate
 
