@@ -167,7 +167,7 @@ diff --git a/Telegram/SourceFiles/settings/sections/arimoderation.cpp b/Telegram
 new file mode 100644
 --- /dev/null
 +++ b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,59 @@
 +#include "settings/sections/arimoderation.h"
 +
 +#include <QtCore/QRegularExpression>
@@ -178,35 +178,39 @@ new file mode 100644
 +
 +using namespace Qt::StringLiterals;
 +
-+QString Trim(QString value) {
++// Remove selected invisible separators only, retaining ZWJ/ZWNJ used in writing systems.
++QString Fold(QString value) {
++	static const auto invisible = QRegularExpression(
++		uR"([\x{00AD}\x{200B}\x{2060}\x{FEFF}])"_s);
 +	static const auto spaces = QRegularExpression(
-+		uR"(^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$)"_s);
-+	return value.remove(spaces);
-+}
-+
-+QString Fold(const QString &value) {
-+	return value.normalized(QString::NormalizationForm_C).toLower();
++		uR"([\s\p{Z}\x{0085}]+)"_s);
++	value.remove(invisible);
++	value.replace(spaces, u" "_s);
++	return value.trimmed().normalized(QString::NormalizationForm_C).toLower();
 +}
 +
 +} // namespace
 +
 +Result Inspect(const QString &text, const QString &rules, bool checkInvites) {
-+	if (text.size() > kMaxTextLength || Trim(text).isEmpty()) {
++	if (text.size() > kMaxTextLength) {
++		return { Status::InvalidText, {}, false };
++	}
++	const auto normalized = Fold(text);
++	if (normalized.isEmpty()) {
 +		return { Status::InvalidText, {}, false };
 +	}
 +	if (rules.size() > kMaxRulesLength) {
 +		return { Status::InvalidRules, {}, false };
 +	}
 +
-+	static const auto newline = QRegularExpression(uR"(\r\n|\r|\n)"_s);
++	static const auto newline = QRegularExpression(uR"(\r\n|[\r\n\x{0085}\x{2028}\x{2029}])"_s);
 +	static const auto invite = QRegularExpression(
 +		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
 +		QRegularExpression::CaseInsensitiveOption);
-+	const auto normalized = Fold(text);
 +	auto result = Result();
 +	auto seen = QSet<QString>();
 +	for (const auto &line : rules.split(newline)) {
-+		const auto phrase = Fold(Trim(line));
++		const auto phrase = Fold(line);
 +		if (phrase.isEmpty() || seen.contains(phrase)) {
 +			continue;
 +		}

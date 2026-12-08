@@ -34,6 +34,16 @@ int main() {
 		Expect(u"resend your passwordless invitation"_s, clear),
 		Expect(u"\u2028\u2029\u00a0"_s, invalid),
 		Expect(QString(4001, u'x'), invalid),
+		Expect(u"Send me the login code"_s, high),
+		Expect(u"Share your Telegram login code"_s, high),
+		Expect(u"Provide the OTP"_s, high),
+		Expect(u"Tell me your one-time code"_s, high),
+		Expect(u"Пришлите код из Telegram"_s, high),
+		Expect(u"Отправьте одноразовый код"_s, high),
+		Expect(u"Назовите код авторизации"_s, high),
+		Expect(u"Your Telegram login code has arrived"_s, clear),
+		Expect(u"OTP means one-time password"_s, clear),
+		Expect(u"Код авторизации действителен пять минут"_s, clear),
 	};
 	for (const auto passed : checks) {
 		if (!passed) {

@@ -117,6 +117,20 @@ jobs:
             ${{ github.workspace }}/Libraries/win64
             ${{ github.workspace }}/ThirdParty
           key: ${{ steps.windows-dependency-cache.outputs.cache-primary-key }}
+      - name: Record Windows memory and pagefile before compiling
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+          [PSCustomObject]@{
+            PhysicalTotalMiB = [math]::Round($os.TotalVisibleMemorySize / 1024)
+            PhysicalFreeMiB = [math]::Round($os.FreePhysicalMemory / 1024)
+            VirtualTotalMiB = [math]::Round($os.TotalVirtualMemorySize / 1024)
+            VirtualFreeMiB = [math]::Round($os.FreeVirtualMemory / 1024)
+          } | Format-List
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage | Format-Table -AutoSize
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free | Format-Table -AutoSize
+          # Diagnostic only: a hosted runner may require an alternate memory configuration.
+          # Do not silently resize the pagefile or restart the runner.
       - name: Build Windows x64 client
         working-directory: upstream
         shell: cmd

@@ -59,6 +59,15 @@ int main() {
 		Expect(u"x"_s, QString(1001, u'x'), true, Status::InvalidRules),
 		Expect(QString(4000, u'x'), QString(1000, u'x'), false,
 			Status::Checked, false, { QString(1000, u'x') }),
+		Expect(u"рек\u200Bлама"_s, u"реклама"_s, false, Status::Checked, false, { u"реклама"_s }),
+		Expect(u"s\u00ADp\u2060a\uFEFFm"_s, u"spam"_s, false, Status::Checked, false, { u"spam"_s }),
+		Expect(u"SPAM"_s, u"s\u200Bpam"_s, false, Status::Checked, false, { u"spam"_s }),
+		Expect(u"pay\u00a0\u2028\u0085a  fee"_s, u"pay a fee"_s, false, Status::Checked, false, { u"pay a fee"_s }),
+		Expect(u"spam ads"_s, u"spam\u2028ads\u0085spam\u2029"_s, false, Status::Checked, false, { u"spam"_s, u"ads"_s }),
+		Expect(u"\u200B\u2060\uFEFF\u00AD\u0085"_s, u"rule"_s, true, Status::InvalidText),
+		Expect(u"text"_s, u"\u200B\u2060\uFEFF\u00AD"_s, false, Status::NoRules),
+		Expect(u"a\u200Db"_s, u"ab"_s, false, Status::Checked),
+		Expect(u"t.me/+\u200Btoken"_s, {}, true, Status::Checked),
 	};
 	for (const auto passed : checks) {
 		if (!passed) {
