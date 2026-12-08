@@ -1,0 +1,225 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -2085,6 +2085,8 @@
+     settings/sections/settings_main.h
+     settings/sections/ariguard_message.cpp
+     settings/sections/ariguard_message.h
++    settings/sections/arimoderation.cpp
++    settings/sections/arimoderation.h
+     settings/settings_recent_searches.cpp
+     settings/settings_recent_searches.h
+     settings/settings_search.cpp
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -46,6 +46,7 @@
+ #include "menu/menu_checked_action.h"
+ #include "settings/cloud_password/settings_cloud_password_input.h"
+ #include "settings/sections/ariguard_message.h"
++#include "settings/sections/arimoderation.h"
+ #include "settings/sections/settings_advanced.h"
+ #include "settings/sections/settings_business.h"
+ #include "settings/sections/settings_calls.h"
+@@ -74,7 +75,10 @@
+ #include "ui/widgets/menu/menu_add_action_callback.h"
+ #include "ui/widgets/menu/menu_item_base.h"
+ #include "ui/widgets/buttons.h"
++#include "ui/widgets/checkbox.h"
+ #include "ui/widgets/continuous_sliders.h"
++#include "ui/widgets/fields/input_field.h"
++#include "ui/widgets/labels.h"
+ #include "ui/widgets/popup_menu.h"
+ #include "ui/wrap/slide_wrap.h"
+ #include "ui/basic_click_handlers.h"
+@@ -104,6 +108,84 @@
+ using namespace Builder;
+ 
+ constexpr auto kSugValidatePhone = "VALIDATE_PHONE_NUMBER"_cs;
++
++void AriModerationBox(not_null<Ui::GenericBox*> box, bool russian) {
++	box->setTitle(rpl::single(u"AriModeration"_q));
++	box->setWidth(st::boxWideWidth);
++	box->setMaxHeight(st::boxMaxListHeight);
++	box->addRow(object_ptr<Ui::FlatLabel>(
++		box,
++		russian
++			? u"Введите по одной фразе из правил на строку. Проверка выполняется на этом устройстве."_q
++			: u"Enter one rule phrase per line. The check runs on this device."_q,
++		st::boxLabel));
++	const auto rules = box->addRow(object_ptr<Ui::InputField>(
++		box,
++		st::defaultInputField,
++		Ui::InputField::Mode::MultiLine,
++		rpl::single(russian ? u"Фразы из правил"_q : u"Rule phrases"_q)));
++	rules->setMaxLength(AriModeration::kMaxRulesLength);
++
++	const auto invites = box->addRow(object_ptr<Ui::Checkbox>(
++		box,
++		russian
++			? u"Отмечать пригласительные ссылки Telegram"_q
++			: u"Flag Telegram invite links"_q));
++	const auto message = box->addRow(object_ptr<Ui::InputField>(
++		box,
++		st::defaultInputField,
++		Ui::InputField::Mode::MultiLine,
++		rpl::single(russian ? u"Текст для проверки"_q : u"Text to check"_q)));
++	message->setMaxLength(AriModeration::kMaxTextLength);
++
++	const auto output = box->addRow(object_ptr<Ui::FlatLabel>(box, st::boxLabel));
++	box->setFocusCallback([=] { rules->setFocusFast(); });
++	box->addButton(
++		rpl::single(russian ? u"Проверить по правилам"_q : u"Check against rules"_q),
++		[=] {
++			const auto result = AriModeration::Inspect(
++				message->getLastText(),
++				rules->getLastText(),
++				invites->checked());
++			using AriModeration::Status;
++			switch (result.status) {
++			case Status::InvalidText:
++				output->setText(russian
++					? u"Введите от 1 до 4000 символов для проверки."_q
++					: u"Enter between 1 and 4000 characters to check."_q);
++				return;
++			case Status::InvalidRules:
++				output->setText(russian
++					? u"Правила могут содержать до 1000 символов."_q
++					: u"Use at most 1000 characters for rules."_q);
++				return;
++			case Status::NoRules:
++				output->setText(russian
++					? u"Введите фразу из правил или включите проверку приглашений."_q
++					: u"Enter a rule phrase or turn on invite link checking."_q);
++				return;
++			case Status::Checked:
++				break;
++			}
++			auto findings = QStringList();
++			for (const auto &match : result.matches) {
++				findings.push_back(russian
++					? u"Совпадение с правилом: "_q + match
++					: u"Matched rule: "_q + match);
++			}
++			if (result.hasInvite) {
++				findings.push_back(russian
++					? u"Найдена пригласительная ссылка Telegram."_q
++					: u"Telegram invite link found."_q);
++			}
++			output->setText(!findings.empty()
++				? findings.join(QChar('\n'))
++				: russian
++				? u"По этим правилам совпадений нет."_q
++				: u"No matches for these rules."_q);
++		});
++	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
++}
+ 
+ class Cover final : public Ui::FixedHeightWidget {
+ public:
+@@ -877,6 +959,11 @@
+ 				controller->show(Ui::MakeInformBox(AriGuard::DescribeMessage(text, russian)));
+ 			},
+ 		});
++		builder.addButton({
++			.id = u"arigram-moderation"_q,
++			.title = rpl::single(u"AriModeration"_q),
++			.onClick = [=] { controller->show(Box(AriModerationBox, russian)); },
++		});
+ #ifdef Q_OS_WIN
+ 		builder.addButton({
+ 			.id = u"arigram-system-vpn"_q,
+diff --git a/Telegram/SourceFiles/settings/sections/arimoderation.h b/Telegram/SourceFiles/settings/sections/arimoderation.h
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arimoderation.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <QtCore/QString>
++#include <QtCore/QStringList>
++
++namespace AriModeration {
++
++inline constexpr auto kMaxTextLength = 4000;
++inline constexpr auto kMaxRulesLength = 1000;
++
++enum class Status {
++	Checked,
++	InvalidText,
++	InvalidRules,
++	NoRules,
++};
++
++struct Result {
++	Status status = Status::Checked;
++	QStringList matches;
++	bool hasInvite = false;
++};
++
++[[nodiscard]] Result Inspect(
++	const QString &text,
++	const QString &rules,
++	bool checkInvites);
++
++} // namespace AriModeration
+diff --git a/Telegram/SourceFiles/settings/sections/arimoderation.cpp b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
+@@ -0,0 +1,55 @@
++#include "settings/sections/arimoderation.h"
++
++#include <QtCore/QRegularExpression>
++#include <QtCore/QSet>
++
++namespace AriModeration {
++namespace {
++
++using namespace Qt::StringLiterals;
++
++QString Trim(QString value) {
++	static const auto spaces = QRegularExpression(
++		uR"(^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$)"_s);
++	return value.remove(spaces);
++}
++
++QString Fold(const QString &value) {
++	return value.normalized(QString::NormalizationForm_C).toLower();
++}
++
++} // namespace
++
++Result Inspect(const QString &text, const QString &rules, bool checkInvites) {
++	if (text.size() > kMaxTextLength || Trim(text).isEmpty()) {
++		return { Status::InvalidText, {}, false };
++	}
++	if (rules.size() > kMaxRulesLength) {
++		return { Status::InvalidRules, {}, false };
++	}
++
++	static const auto newline = QRegularExpression(uR"(\r\n|\r|\n)"_s);
++	static const auto invite = QRegularExpression(
++		uR"((?:^|[\s\p{Z}(\[])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
++		QRegularExpression::CaseInsensitiveOption);
++	const auto normalized = Fold(text);
++	auto result = Result();
++	auto seen = QSet<QString>();
++	for (const auto &line : rules.split(newline)) {
++		const auto phrase = Fold(Trim(line));
++		if (phrase.isEmpty() || seen.contains(phrase)) {
++			continue;
++		}
++		seen.insert(phrase);
++		if (normalized.contains(phrase)) {
++			result.matches.push_back(phrase);
++		}
++	}
++	if (seen.empty() && !checkInvites) {
++		return { Status::NoRules, {}, false };
++	}
++	result.hasInvite = checkInvites && invite.match(text).hasMatch();
++	return result;
++}
++
++} // namespace AriModeration

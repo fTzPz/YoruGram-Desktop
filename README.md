@@ -26,6 +26,16 @@ cmake --build out --config Release --target Telegram
 
 Чтобы проверить подозрительный текст, скопируйте его и выберите «AriGuard: проверить текст из буфера» в настройках. AriGuard ищет признаки риска на русском и английском языках. Проверка выполняется на устройстве после нажатия кнопки и показывает результат в диалоге AriGram.
 
+Откройте **AriModeration** в настройках, введите по одной фразе из правил на строку и вставьте текст сообщения. При необходимости включите проверку пригласительных ссылок Telegram. Оба вида проверки выполняются локально.
+
+Для тестов AriModeration с установленным Qt 6 после подготовки `upstream` выполните:
+
+```bash
+cmake -S tests -B ../arigram-desktop-tests
+cmake --build ../arigram-desktop-tests --config Release
+ctest --test-dir ../arigram-desktop-tests -C Release --output-on-failure
+```
+
 GitHub Actions проверяет патч на pull request. Для проверки компиляции, установки и первого запуска вручную запустите workflow **AriGram Windows** на `feature/desktop`. В этой проверке используются заглушки для Telegram API и окружение `native-validation`. Для сборки артефактов вручную запустите workflow на `main` после интеграции проверенного кода. Укажите зарегистрированные `ARIGRAM_TELEGRAM_API_ID` и `ARIGRAM_TELEGRAM_API_HASH` в окружении `native-build`. Обе сборки используют точный коммит запуска и MSVC 14.44 на Windows-раннере.
 
 В CI `SKIP_DUMPSYMS=1` отключает сборку отдельной утилиты выгрузки символов Breakpad. После сборки устанавливается AriGram в изолированном Windows-раннере, проверяется совпадение EXE по SHA-256 и выполняется запуск с пустым профилем. При успешной проверке создаётся portable-архив.
