@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
     const auto args = app.arguments();
     const auto preview = args.size() == 3 && args[1] == u"--render-preview";
     auto window = AriVpnClient::Window(QString::fromUtf8(ARIVPN_SERVICE_ORIGIN), preview);
-    window.show();
+    window.showInitial(!preview && args.size() == 2 && args[1] == u"--background");
     if (preview) {
         QTimer::singleShot(100, &window, [&] {
             app.exit(window.grab().save(args[2], "PNG") ? 0 : 1);

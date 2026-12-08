@@ -106,7 +106,16 @@ void NativePairing::start(const QString &name) {
     if (!canStart() || name.trimmed().isEmpty() || name.size() > 64) return;
     _exchangeAttempted = false;
     _proof = NewSecret();
-    _credential = {NewSecret(), false};
+    _credential = {NewSecret(), false, _proof};
+    // The restart policy is cancellation, not silent continuation. Persist the
+    // independent proof and bearer before the first request can reach the server.
+    if (!_save(_credential)) {
+        _proof.clear();
+        _credential = {};
+        announce(QStringLiteral("Не удалось сохранить попытку входа в Windows. Вход не начат; повторите попытку."));
+        return;
+    }
+    _registered = true;
     _state = State::Starting;
     request(Operation::Start, Json({{"name", name}, {"platform", "windows"},
         {"proof_digest", Digest(_proof)}, {"token_digest", Digest(_credential.token)}}),
@@ -295,17 +304,20 @@ void NativePairing::subscribe(bool recoverExchange) {
 }
 
 void NativePairing::activate(bool confirmed) {
+    const auto active = NativeCredential{_credential.token, false, {}};
+    if (!_save(active)) {
+        // Keep the durable cancellation checkpoint until cleanup is confirmed.
+        // A crash here must never turn an incomplete exchange into a signed-in
+        // account or lose the proof of a server-side registration.
+        cancel();
+        announce(QStringLiteral("Хранилище Windows недоступно. Отменяется вход и отзывается новый профиль."));
+        return;
+    }
+    _credential = active;
     _proof.clear();
     _code.clear();
     _verification.clear();
     _recovering = false;
-    if (!_save(_credential)) {
-        _state = State::Revoking;
-        _credential.revoking = true;
-        revoke();
-        announce(QStringLiteral("Хранилище Windows недоступно. Запрашивается отзыв нового профиля."));
-        return;
-    }
     _registered = true;
     _state = State::SignedIn;
     subscribe(false);

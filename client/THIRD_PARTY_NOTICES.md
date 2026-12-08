@@ -34,3 +34,14 @@ trusted; updates require a new reviewed release and pin.
 
 No Wintun driver is bundled. This development client supplies a local,
 authenticated SOCKS5 proxy, not a system-wide Windows tunnel.
+
+## Optional Windows system service candidate
+
+The system-service build uses the official Wintun 0.14.1 x64 DLL unchanged,
+downloaded from https://www.wintun.net/builds/wintun-0.14.1.zip. Archive SHA-256:
+`07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`.
+DLL SHA-256: `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`.
+The prebuilt distribution license is included as
+`licenses/Wintun-prebuilt-LICENSE.txt`. Its permitted API is declared in the
+unchanged `third_party/wintun.h` (SPDX GPL-2.0 OR MIT, WireGuard LLC).
+The ordinary proxy-only package does not need or install Wintun.

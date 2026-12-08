@@ -113,7 +113,7 @@ class Fixture:
                     return request.respond(307, headers={"Location": self.foreign + "/stolen"})
                 if self.scenario == "throttled":
                     return request.respond(429, headers={"Retry-After": "1"})
-                if self.scenario == "cancel-start":
+                if self.scenario in ("cancel-start", "crash-start"):
                     time.sleep(0.7)
                 origin = self.foreign if self.scenario == "spoof" else self.origin
                 return request.respond(201, {"code": "C0DE-Q7MZ-2Z6V", "verification_url": origin + "/#vpn-pairing",
@@ -130,7 +130,7 @@ class Fixture:
             if self.scenario == "cancel-expired-exchange":
                 time.sleep(1.2)
                 return request.respond(503)
-            if self.scenario == "cancel-exchange":
+            if self.scenario in ("cancel-exchange", "crash-exchange"):
                 time.sleep(0.7)
             if self.scenario in ("recovery", "recover-pending"):
                 return request.respond(404)
@@ -193,7 +193,7 @@ def main():
         "spoof": (1, 0, 0, 0),
         "credential-redirect": (0, 0, 2, 0),
         "restore-revocation": (0, 0, 0, 1),
-        "vault-failure": (1, 1, 0, 1),
+        "vault-failure": (0, 0, 0, 0),
         "expired": (1, 0, 0, 0),
         "throttled": (1, 0, 0, 0),
         "untrusted": (0, 0, 0, 0),
@@ -206,6 +206,11 @@ def main():
         "cancel-retry": (1, 0, 0, 1, 2),
         "cancel-revoke-retry": (1, 0, 0, 2, 2),
         "restore-cancellation": (0, 0, 0, 1, 1),
+        "activate-vault-failure": (1, 1, 0, 1, 1),
+        "crash-start": (1, 0, 0, 1, 1),
+        "crash-waiting": (1, 0, 0, 1, 1),
+        "crash-exchange": (1, 1, 0, 1, 1),
+        "remove-failure": (1, 0, 0, 2, 2),
     }
     cases = {key: (*value, 0) for key, value in cases.items()} | cancellation_cases
     with TemporaryDirectory() as directory:

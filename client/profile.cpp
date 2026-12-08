@@ -104,6 +104,10 @@ std::optional<Profile> ParseNativeNode(const QJsonObject &node) {
 
 }
 
+bool StrictJson(const QByteArray &data) {
+    return NoDuplicateKeys(data) && !QJsonDocument::fromJson(data).isNull();
+}
+
 std::optional<Profile> ParseVless(const QString &uri) {
     if (uri.size() > 4096 || uri.contains(u'\n') || uri.contains(u'\r')) return {};
     const auto url = QUrl(uri, QUrl::StrictMode);

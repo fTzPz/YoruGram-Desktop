@@ -37,6 +37,7 @@ struct ImportedSubscription {
     QByteArray payload;
 };
 
+bool StrictJson(const QByteArray &data);
 std::optional<Profile> ParseVless(const QString &uri);
 std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now);
 std::optional<Subscription> ParseNativeSubscription(const QByteArray &data, qint64 now);

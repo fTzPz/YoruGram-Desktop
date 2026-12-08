@@ -3,6 +3,12 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
+#include <QMenu>
+#include <QSettings>
+#include <QSystemTrayIcon>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
@@ -120,6 +126,24 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
 
     _notice = Label(QStringLiteral("Режим для приложений с SOCKS5. Общесистемный VPN и блокировка утечек пока не включены."), "muted");
     root->addWidget(_notice);
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    _mode = new QComboBox;
+    _mode->addItem(QStringLiteral("Прокси для приложений"), false);
+    _mode->addItem(QStringLiteral("Системный VPN — испытательный режим"), true);
+    _prefixes = new QLineEdit(QStringLiteral("0.0.0.0/0, ::/0"));
+    _prefixes->setMaxLength(4096);
+    _prefixes->setPlaceholderText(QStringLiteral("Сети через VPN: IPv4/IPv6 CIDR через запятую"));
+    _prefixes->setToolTip(QStringLiteral("По умолчанию весь трафик. В режиме выбранных сетей остальной трафик идёт напрямую; системный DNS направляется через VPN. Собственный DoH приложения следует его маршрутам."));
+    const auto modeRow = new QHBoxLayout;
+    modeRow->addWidget(_mode); modeRow->addWidget(_prefixes, 1);
+    root->addLayout(modeRow);
+    connect(_mode, &QComboBox::currentIndexChanged, this, [this] {
+        _notice->setText(_mode->currentData().toBool()
+            ? QStringLiteral("Экспериментальный режим: приёмка Windows, DNS и IPv6 ещё не завершена. После сбоя защита остаётся включённой до явного отключения.")
+            : QStringLiteral("Режим SOCKS5 для приложений. Системные маршруты не изменяются."));
+        renderState();
+    });
+#endif
     const auto source = new QHBoxLayout;
     _url = new QLineEdit;
     _url->setEchoMode(QLineEdit::Password);
@@ -182,6 +206,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     footer->addStretch();
     footer->addWidget(_copy);
     root->addLayout(footer);
+    setupDesktop(preview);
     root->addWidget(Label(QStringLiteral("Проверка соединения: HTTPS к www.gstatic.com. Ключи и ссылка этому адресу не передаются."), "muted"));
 
     connect(_fetch, &QPushButton::clicked, this, [this] { loadUrl(_url->text()); _url->clear(); });
@@ -242,15 +267,24 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     });
     connect(_copy, &QPushButton::clicked, this, &Window::copyProxy);
     connect(_connect, &QPushButton::clicked, this, [this] {
-        if (_engine.state() != Engine::State::Idle && _engine.state() != Engine::State::Failed) {
+        if (_engine.requiresDisconnect() || (_engine.state() != Engine::State::Idle && _engine.state() != Engine::State::Failed)) {
             _engine.stop(); return;
         }
         const auto current = _servers->currentItem();
         const auto subscription = activeSubscription();
         if (!current || !subscription) return;
         const auto index = current->data(Qt::UserRole).toInt();
+        auto systemTunnel = false;
+        auto prefixes = QStringList{QStringLiteral("0.0.0.0/0"), QStringLiteral("::/0")};
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+        systemTunnel = _mode->currentData().toBool();
+        prefixes = _prefixes->text().split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
+        if (systemTunnel && Service::NormalizePrefixes(prefixes).isEmpty()) {
+            showError(QStringLiteral("Укажите до 64 корректных сетей CIDR, например 0.0.0.0/0, ::/0.")); return;
+        }
+#endif
         _engine.start(subscription->profiles[index], subscription->expiresAt, _corePath,
-            QUrl(QStringLiteral("https://www.gstatic.com/generate_204")));
+            QUrl(QStringLiteral("https://www.gstatic.com/generate_204")), QSslConfiguration::defaultConfiguration(), systemTunnel, prefixes);
     });
 #ifdef Q_OS_WIN
     if (_vault && _vault->exists()) {
@@ -315,6 +349,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     }
 #endif
     renderState();
+    if (!preview) _engine.observeSystem();
 }
 
 void Window::importData(const QByteArray &data) {
@@ -455,7 +490,7 @@ void Window::rebuildServers() {
 void Window::renderState() {
     const auto state = _engine.state();
     const auto active = state == Engine::State::Starting || state == Engine::State::Verifying
-        || state == Engine::State::Ready || state == Engine::State::Stopping;
+        || state == Engine::State::Ready || state == Engine::State::Stopping || _engine.requiresDisconnect();
     const auto available = !active && !_loading;
     auto canImport = available;
     auto canRefresh = available && !_sourceUrl.isEmpty();
@@ -471,18 +506,32 @@ void Window::renderState() {
     _url->setEnabled(canImport); _refresh->setEnabled(canRefresh);
     _forget->setEnabled(available && canForget);
     _core->setEnabled(available); _servers->setEnabled(available);
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    _mode->setEnabled(available);
+    _prefixes->setEnabled(available && _mode->currentData().toBool());
+    _core->setEnabled(available && !_mode->currentData().toBool());
+    if (_engine.systemMode() && !_mode->currentData().toBool()) {
+        const auto blocker = QSignalBlocker(_mode); _mode->setCurrentIndex(1);
+    }
+#endif
     _search->setEnabled(available); _country->setEnabled(available);
     _connect->setText(active ? QStringLiteral("Отключить") : QStringLiteral("Подключить"));
     _connect->setEnabled(!_loading && state != Engine::State::Stopping
         && (active || (activeSubscription() && _servers->currentItem())));
-    _copy->setEnabled(state == Engine::State::Ready);
-    _status->setText(state == Engine::State::Ready ? QStringLiteral("Защищённый прокси работает")
+    _copy->setEnabled(state == Engine::State::Ready && !_engine.systemMode());
+    _status->setText(state == Engine::State::Ready ? (_engine.systemMode() ? QStringLiteral("HTTPS через системный туннель работает") : QStringLiteral("Защищённый прокси работает"))
         : state == Engine::State::Starting || state == Engine::State::Verifying ? QStringLiteral("Подключение")
         : state == Engine::State::Failed ? QStringLiteral("Нужно проверить подключение")
         : QStringLiteral("Отключено"));
+    if (_tray) {
+        _tray->setToolTip(QStringLiteral("AriVPN · ") + _status->text());
+        _trayConnection->setText(_connect->text());
+        _trayConnection->setEnabled(_connect->isEnabled());
+    }
     _detail->setText(_engine.message().isEmpty() ? QStringLiteral("Добавьте подписку и выберите сервер.") : _engine.message());
     _metric->setText(_engine.latency() >= 0
-        ? QStringLiteral("HTTPS: %1 мс · 127.0.0.1:%2").arg(_engine.latency()).arg(_engine.port())
+        ? (_engine.systemMode() ? QStringLiteral("HTTPS через TUN: %1 мс").arg(_engine.latency())
+            : QStringLiteral("HTTPS: %1 мс · 127.0.0.1:%2").arg(_engine.latency()).arg(_engine.port()))
         : QStringLiteral("HTTPS — не измерено"));
 }
 
@@ -559,6 +608,79 @@ void Window::pairingAction() {
     }
 }
 #endif
+
+void Window::setupDesktop(bool preview) {
+    if (preview || !QSystemTrayIcon::isSystemTrayAvailable()) return;
+    auto preferences = QSettings();
+    _background = new QCheckBox(QStringLiteral("Продолжать работу в трее при закрытии окна"));
+    _background->setChecked(preferences.value(QStringLiteral("desktop/background"), false).toBool());
+    const auto row = new QHBoxLayout;
+    row->addWidget(_background);
+#ifdef Q_OS_WIN
+    _autoStart = new QCheckBox(QStringLiteral("Запускать при входе в Windows"));
+    auto startup = QSettings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"), QSettings::NativeFormat);
+    const auto command = QStringLiteral("\"%1\" --background").arg(QDir::toNativeSeparators(QCoreApplication::applicationFilePath()));
+    _autoStart->setChecked(startup.value(QStringLiteral("AriVPN")).toString() == command);
+    _autoStart->setToolTip(QStringLiteral("Открывает клиент в трее. Подключение включается вручную."));
+    row->addWidget(_autoStart);
+    connect(_autoStart, &QCheckBox::toggled, this, [this, command](bool enabled) {
+        auto startup = QSettings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"), QSettings::NativeFormat);
+        if (enabled) startup.setValue(QStringLiteral("AriVPN"), command);
+        else startup.remove(QStringLiteral("AriVPN"));
+        startup.sync();
+        if (startup.status() != QSettings::NoError) {
+            const auto blocker = QSignalBlocker(_autoStart);
+            _autoStart->setChecked(!enabled);
+            showError(QStringLiteral("Не удалось изменить автозапуск Windows."));
+        }
+    });
+#endif
+    static_cast<QVBoxLayout *>(layout())->addLayout(row);
+    connect(_background, &QCheckBox::toggled, this, [](bool enabled) {
+        auto preferences = QSettings();
+        preferences.setValue(QStringLiteral("desktop/background"), enabled);
+    });
+    _tray = new QSystemTrayIcon(QApplication::windowIcon(), this);
+    const auto menu = new QMenu(this);
+    const auto show = menu->addAction(QStringLiteral("Открыть AriVPN"));
+    _trayConnection = menu->addAction(QStringLiteral("Подключить"));
+    menu->addSeparator();
+    const auto quit = menu->addAction(QStringLiteral("Отключить и выйти"));
+    connect(show, &QAction::triggered, this, [this] { showNormal(); raise(); activateWindow(); });
+    connect(_trayConnection, &QAction::triggered, _connect, &QPushButton::click);
+    connect(quit, &QAction::triggered, this, &Window::quitClient);
+    connect(_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            showNormal(); raise(); activateWindow();
+        }
+    });
+    _tray->setContextMenu(menu);
+    _tray->show();
+}
+
+void Window::showInitial(bool background) {
+    if (background && _tray && _tray->isVisible()) hide();
+    else show();
+}
+
+void Window::closeEvent(QCloseEvent *event) {
+    if (!_quitting && _tray && _tray->isVisible() && QSystemTrayIcon::isSystemTrayAvailable()
+        && _background && _background->isChecked()) {
+        hide();
+        event->ignore();
+        return;
+    }
+    _engine.stop();
+    event->accept();
+}
+
+void Window::quitClient() {
+    _quitting = true;
+    _engine.stop();
+    if (_tray) _tray->hide();
+    close();
+    QApplication::quit();
+}
 
 void Window::showError(const QString &message) {
     _notice->setText(message);
