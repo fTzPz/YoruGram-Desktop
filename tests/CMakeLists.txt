@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(AriGramDesktopTests LANGUAGES CXX)
 
-find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(Qt6 REQUIRED COMPONENTS Core Network)
 
 set(ARIGRAM_CLIENT_TREE "${CMAKE_CURRENT_SOURCE_DIR}/../upstream"
     CACHE PATH "Patched Telegram Desktop source directory")
@@ -18,3 +18,12 @@ target_link_libraries(arimoderation_test PRIVATE Qt6::Core)
 
 enable_testing()
 add_test(NAME arimoderation_test COMMAND arimoderation_test)
+
+add_executable(arivpn_catalog_test
+    arivpn_catalog_test.cpp
+    "${client_sources}/settings/sections/arivpn_catalog.cpp"
+)
+target_compile_features(arivpn_catalog_test PRIVATE cxx_std_20)
+target_include_directories(arivpn_catalog_test PRIVATE "${client_sources}")
+target_link_libraries(arivpn_catalog_test PRIVATE Qt6::Network)
+add_test(NAME arivpn_catalog_test COMMAND arivpn_catalog_test)
