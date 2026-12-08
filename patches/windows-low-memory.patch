@@ -1,0 +1,20 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -127,7 +127,15 @@
+     telegram_add_apple_swift_runtime(Telegram)
+ endif()
+ 
+-target_precompile_headers(Telegram PRIVATE $<$<COMPILE_LANGUAGE:CXX,OBJCXX>:${src_loc}/stdafx.h>)
++# Optional low-memory Windows validation: keep the header's declarations
++# while avoiding creation and mapping of the large precompiled header.
++option(ARIGRAM_LOW_MEMORY_DEBUG "Compile Telegram without PCH on MSVC" OFF)
++if (MSVC AND ARIGRAM_LOW_MEMORY_DEBUG)
++    target_compile_options(Telegram PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${src_loc}/stdafx.h>")
++else()
++    target_precompile_headers(Telegram PRIVATE $<$<COMPILE_LANGUAGE:CXX,OBJCXX>:${src_loc}/stdafx.h>)
++endif()
++
+ nice_target_sources(Telegram ${src_loc}
+ PRIVATE
+     ${style_files}
