@@ -1,0 +1,227 @@
+#include "profile.h"
+
+#include <QDateTime>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTimer>
+#include <QUrlQuery>
+#include <cmath>
+
+namespace AriVpnClient {
+namespace {
+constexpr auto kMaxBytes = 1024 * 1024;
+
+bool CleanText(const QString &text, int maximum) {
+    if (text.isEmpty() || text.size() > maximum) return false;
+    for (const auto c : text) {
+        if (c.unicode() < 32 || c.unicode() == 127
+            || c.category() == QChar::Other_Format) return false;
+    }
+    return true;
+}
+
+bool DnsName(const QString &text) {
+    static const auto pattern = QRegularExpression(
+        QStringLiteral("\\A(?=.{1,253}\\z)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+\\z"));
+    return pattern.match(text).hasMatch();
+}
+
+bool Keys(const QJsonObject &object, const QSet<QString> &expected) {
+    const auto list = object.keys();
+    return QSet<QString>(list.begin(), list.end()) == expected;
+}
+
+bool NoDuplicateKeys(const QByteArray &data) {
+    struct Frame { bool object = false; bool wantsKey = false; QSet<QString> keys; };
+    auto stack = QList<Frame>();
+    for (auto i = 0; i < data.size(); ++i) {
+        const auto c = data[i];
+        if (c == '{' || c == '[') {
+            if (stack.size() >= 16) return false;
+            stack.push_back({c == '{', c == '{', {}});
+        } else if (c == '}' || c == ']') {
+            if (stack.isEmpty()) return false;
+            stack.removeLast();
+        } else if (c == ',' && !stack.isEmpty() && stack.last().object) {
+            stack.last().wantsKey = true;
+        } else if (c == '"') {
+            const auto start = i;
+            for (++i; i < data.size(); ++i) {
+                if (data[i] == '\\') ++i;
+                else if (data[i] == '"') break;
+            }
+            if (i >= data.size()) return false;
+            if (!stack.isEmpty() && stack.last().object && stack.last().wantsKey) {
+                const auto json = QJsonDocument::fromJson("[" + data.mid(start, i - start + 1) + "]");
+                if (!json.isArray() || json.array().size() != 1) return false;
+                const auto key = json.array().first().toString();
+                if (stack.last().keys.contains(key)) return false;
+                stack.last().keys.insert(key);
+                stack.last().wantsKey = false;
+            }
+        }
+    }
+    return stack.isEmpty();
+}
+
+}
+
+std::optional<Profile> ParseVless(const QString &uri) {
+    if (uri.size() > 4096 || uri.contains(u'\n') || uri.contains(u'\r')) return {};
+    const auto url = QUrl(uri, QUrl::StrictMode);
+    static const auto uuid = QRegularExpression(QStringLiteral(
+        "\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"));
+    if (!url.isValid() || url.scheme() != u"vless" || !url.password().isEmpty()
+        || !url.path().isEmpty() || !uuid.match(url.userName()).hasMatch()
+        || url.port() < 1 || url.port() > 65535 || url.host().contains(u'%')) return {};
+    if (QHostAddress(url.host()).isNull() && !DnsName(url.host())) return {};
+    const auto items = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
+    auto query = QMap<QString, QString>();
+    for (const auto &item : items) {
+        if (query.contains(item.first)) return {};
+        query.insert(item.first, item.second);
+    }
+    const auto expected = QSet<QString>{QStringLiteral("type"), QStringLiteral("security"),
+        QStringLiteral("pbk"), QStringLiteral("sni"), QStringLiteral("sid"), QStringLiteral("fp"),
+        QStringLiteral("flow"), QStringLiteral("encryption")};
+    const auto list = query.keys();
+    if (QSet<QString>(list.begin(), list.end()) != expected
+        || query.value("type") != u"tcp" || query.value("security") != u"reality"
+        || query.value("fp") != u"chrome" || query.value("flow") != u"xtls-rprx-vision"
+        || query.value("encryption") != u"none" || !DnsName(query.value("sni"))
+        || !QHostAddress(query.value("sni")).isNull()) return {};
+    static const auto keyPattern = QRegularExpression(QStringLiteral("\\A[A-Za-z0-9_-]{43}\\z"));
+    static const auto shortPattern = QRegularExpression(QStringLiteral("\\A(?:[a-f0-9]{2}){1,8}\\z"));
+    const auto encoded = query.value("pbk").toLatin1();
+    const auto decoded = QByteArray::fromBase64(encoded, QByteArray::Base64UrlEncoding);
+    if (!keyPattern.match(query.value("pbk")).hasMatch() || decoded.size() != 32
+        || decoded == QByteArray(32, '\0')
+        || decoded.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) != encoded
+        || !shortPattern.match(query.value("sid")).hasMatch()) return {};
+    auto name = url.fragment(QUrl::FullyDecoded);
+    if (name.isEmpty()) name = url.host();
+    if (!CleanText(name, 80)) return {};
+    return Profile{QString(), name, QString(), QString(), url.host(), url.port(),
+        url.userName(), query.value("sni"), query.value("pbk"), query.value("sid")};
+}
+
+std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now) {
+    if (data.isEmpty() || data.size() > kMaxBytes) return {};
+    const auto trimmed = data.trimmed();
+    if (trimmed.startsWith("vless://")) {
+        const auto profile = ParseVless(QString::fromUtf8(trimmed));
+        if (!profile) return {};
+        return Subscription{QStringLiteral("Личный профиль"), 0, {*profile}};
+    }
+    if (!NoDuplicateKeys(trimmed)) return {};
+    const auto document = QJsonDocument::fromJson(trimmed);
+    if (!document.isObject()) return {};
+    const auto root = document.object();
+    if (!Keys(root, {QStringLiteral("version"), QStringLiteral("title"),
+        QStringLiteral("expires_at"), QStringLiteral("servers")})
+        || !root.value("version").isDouble() || root.value("version").toDouble() != 1
+        || !CleanText(root.value("title").toString(), 80)
+        || !root.value("expires_at").isDouble() || !root.value("servers").isArray()) return {};
+    const auto expires = root.value("expires_at").toDouble();
+    if (expires <= now || expires > 253402300799.0 || std::floor(expires) != expires) return {};
+    const auto servers = root.value("servers").toArray();
+    if (servers.isEmpty() || servers.size() > 512) return {};
+    auto result = Subscription{root.value("title").toString(), qint64(expires), {}};
+    auto ids = QSet<QString>();
+    static const auto idPattern = QRegularExpression(QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,31}\\z"));
+    static const auto countryPattern = QRegularExpression(QStringLiteral("\\A[A-Z]{2}\\z"));
+    for (const auto &entry : servers) {
+        if (!entry.isObject()) return {};
+        const auto node = entry.toObject();
+        if (!Keys(node, {QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("country"),
+            QStringLiteral("tier"), QStringLiteral("transport"), QStringLiteral("uri")})
+            || node.value("transport").toString() != u"vless_reality"
+            || !idPattern.match(node.value("id").toString()).hasMatch()
+            || ids.contains(node.value("id").toString())
+            || !CleanText(node.value("name").toString(), 80)
+            || !countryPattern.match(node.value("country").toString()).hasMatch()
+            || (node.value("tier").toString() != u"FREE" && node.value("tier").toString() != u"PREMIUM")) return {};
+        auto profile = ParseVless(node.value("uri").toString());
+        if (!profile) return {};
+        profile->id = node.value("id").toString();
+        profile->name = node.value("name").toString();
+        profile->country = node.value("country").toString();
+        profile->tier = node.value("tier").toString();
+        ids.insert(profile->id);
+        result.profiles.push_back(*profile);
+    }
+    return result;
+}
+
+QUrl SubscriptionUrl(const QString &input, const QString &origin) {
+    const auto base = QUrl(origin, QUrl::StrictMode);
+    const auto url = QUrl(input.trimmed(), QUrl::StrictMode);
+    static const auto pathPattern = QRegularExpression(QStringLiteral("\\A/v1/vpn/sub/[A-Za-z0-9_-]{43}\\z"));
+    if (!base.isValid() || base.scheme() != u"https" || !DnsName(base.host())
+        || !base.userInfo().isEmpty() || base.port() != -1 || !base.path().isEmpty()
+        || base.hasQuery() || base.hasFragment() || !url.isValid()
+        || url.scheme() != base.scheme() || url.host() != base.host()
+        || url.port() != -1 || !url.userInfo().isEmpty() || url.hasFragment()
+        || !pathPattern.match(url.path(QUrl::FullyEncoded)).hasMatch()) return {};
+    const auto query = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
+    if (!query.isEmpty() && query != QList<QPair<QString, QString>>{{QStringLiteral("format"), QStringLiteral("arigram")}}) return {};
+    auto result = url;
+    result.setQuery(QStringLiteral("format=arigram"));
+    return result;
+}
+
+void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
+        std::function<void(std::optional<Subscription>, QString)> done) {
+    auto request = QNetworkRequest(url);
+    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("Cache-Control", "no-store");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    const auto reply = manager->get(request);
+    reply->setReadBufferSize(kMaxBytes + 1);
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > kMaxBytes) reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, manager, [reply, done = std::move(done)] {
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        auto result = std::optional<Subscription>();
+        if (reply->error() == QNetworkReply::NoError && status == 200) {
+            result = ParseSubscription(reply->readAll(), QDateTime::currentSecsSinceEpoch());
+        }
+        const auto reason = status == 503 ? QStringLiteral("Узлы ещё не подтвердили доступ. Обновите позже.")
+            : (status == 404 || status == 410) ? QStringLiteral("Ссылка недействительна или срок доступа истёк.")
+            : QStringLiteral("Подписка не загружена. Проверьте источник, срок и соединение.");
+        reply->deleteLater();
+        done(std::move(result), reason);
+    });
+    QTimer::singleShot(8000, reply, [reply] { if (!reply->isFinished()) reply->abort(); });
+}
+
+QByteArray XrayConfiguration(const Profile &profile, quint16 port,
+        const QString &user, const QString &password) {
+    const auto account = QJsonObject{{"id", profile.uuid}, {"encryption", "none"}, {"flow", "xtls-rprx-vision"}};
+    const auto reality = QJsonObject{{"serverName", profile.serverName}, {"fingerprint", "chrome"},
+        {"password", profile.publicKey}, {"shortId", profile.shortId}};
+    const auto stream = QJsonObject{{"network", "raw"}, {"security", "reality"}, {"realitySettings", reality}};
+    const auto outbound = QJsonObject{{"tag", "vpn"}, {"protocol", "vless"},
+        {"settings", QJsonObject{{"vnext", QJsonArray{QJsonObject{{"address", profile.host},
+            {"port", profile.port}, {"users", QJsonArray{account}}}}}}}, {"streamSettings", stream}};
+    const auto inbound = QJsonObject{{"tag", "local"}, {"listen", "127.0.0.1"},
+        {"port", int(port)}, {"protocol", "socks"},
+        {"settings", QJsonObject{{"auth", "password"}, {"accounts", QJsonArray{
+            QJsonObject{{"user", user}, {"pass", password}}}}, {"udp", false}}}};
+    return QJsonDocument(QJsonObject{{"log", QJsonObject{{"loglevel", "none"}}},
+        {"inbounds", QJsonArray{inbound}}, {"outbounds", QJsonArray{outbound}}}).toJson(QJsonDocument::Compact);
+}
+
+}

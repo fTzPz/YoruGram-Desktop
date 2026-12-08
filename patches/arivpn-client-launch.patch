@@ -1,0 +1,36 @@
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -92,6 +92,9 @@
+ #include "window/window_session_controller.h"
+ 
+ #include <QtCore/QUrl>
++#include <QtCore/QCoreApplication>
++#include <QtCore/QFileInfo>
++#include <QtCore/QProcess>
+ #include <QtGui/QClipboard>
+ #include <QtGui/QDesktopServices>
+ #include <QtGui/QGuiApplication>
+@@ -1025,6 +1028,23 @@
+ 		});
+ #ifdef Q_OS_WIN
+ 		builder.addButton({
++			.id = u"arigram-vpn-client"_q,
++			.title = rpl::single(russian
++				? u"Открыть AriVPN"_q
++				: u"Open AriVPN"_q),
++			.onClick = [=] {
++				const auto path = QCoreApplication::applicationDirPath()
++					+ u"/AriVPN/AriVPN.exe"_q;
++				const auto file = QFileInfo(path);
++				if (!file.isFile() || file.isSymLink()
++					|| !QProcess::startDetached(file.absoluteFilePath(), {})) {
++					controller->show(Ui::MakeInformBox(russian
++						? u"Установите комплект AriVPN в папку AriVPN рядом с AriGram.exe. Подписку добавьте в открывшемся клиенте."_q
++						: u"Install the AriVPN bundle in an AriVPN folder next to AriGram.exe. Add your subscription in the client."_q));
++				}
++			},
++		});
++		builder.addButton({
+ 			.id = u"arigram-vpn-catalog"_q,
+ 			.title = rpl::single(russian
+ 				? u"AriVPN: каталог узлов"_q
