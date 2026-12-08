@@ -205,6 +205,106 @@ jobs:
           }
           'Keep this folder next to AriGram.exe for a portable profile.' |
             Set-Content portable/AriGramForcePortable/README.txt
+      - name: Prepare the private Debug validation artifact
+        id: validation-package
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          startsWith(github.ref, 'refs/heads/feature/') &&
+          github.event.repository.private == true &&
+          env.ARIGRAM_CONFIGURATION == 'Debug'
+        shell: pwsh
+        run: |
+          $sourceCommit = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $sourceCommit -ne $env:GITHUB_SHA) {
+            throw 'The checked-out source does not match this workflow run.'
+          }
+          $upstreamCommit = (& git -C upstream rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Could not identify the upstream revision.' }
+          $lock = @(Get-Content -LiteralPath upstream.lock)
+          if ($lock.Count -ne 2 -or $upstreamCommit -ne $lock[1].Trim()) {
+            throw 'The prepared upstream does not match upstream.lock.'
+          }
+
+          $artifactRoot = Join-Path $env:GITHUB_WORKSPACE 'validation-candidate'
+          New-Item -ItemType Directory -Path $artifactRoot -ErrorAction Stop | Out-Null
+          $payload = @(
+            @{ Source = 'portable/AriGram.exe'; Path = 'portable/AriGram.exe' },
+            @{ Source = 'portable/LICENSE'; Path = 'portable/LICENSE' },
+            @{ Source = 'portable/LEGAL'; Path = 'portable/LEGAL' },
+            @{ Source = 'portable/AriGramForcePortable/README.txt'; Path = 'portable/AriGramForcePortable/README.txt' },
+            @{ Source = 'artifacts/AriGram-Setup-x64.exe'; Path = 'installer/AriGram-Setup-x64.exe' }
+          )
+          foreach ($entry in $payload) {
+            $inputFile = Get-Item -LiteralPath $entry.Source -ErrorAction Stop
+            if ($inputFile.PSIsContainer -or ($inputFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw "The artifact input is not a regular file: $($entry.Source)"
+            }
+            $target = Join-Path $artifactRoot $entry.Path
+            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+            Copy-Item -LiteralPath $inputFile.FullName -Destination $target -ErrorAction Stop
+          }
+          @(
+            'AriGram Windows x64 — Debug validation candidate',
+            '',
+            'This is a development build with placeholder Telegram API credentials.',
+            'No production signing step was used; actual Authenticode status is recorded in provenance.json.',
+            'Acceptance covers installer success, an identical installed EXE, and a 20-second startup with a fresh profile.',
+            'Telegram login, individual UI features, VPN connectivity, and everyday device use were not verified.',
+            'This is not a production release. The separate AriVPN application is not included.',
+            'For portable use, extract the complete portable folder and keep AriGramForcePortable beside AriGram.exe.',
+            'The installer is provided under installer/. Commit IDs and payload SHA-256 values are in provenance.json.'
+          ) | Set-Content -LiteralPath (Join-Path $artifactRoot 'README.txt') -Encoding utf8
+
+          $files = @($payload | ForEach-Object {
+            $path = Join-Path $artifactRoot $_.Path
+            $record = [ordered]@{
+              path = $_.Path
+              bytes = (Get-Item -LiteralPath $path).Length
+              sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+            if ($_.Path.EndsWith('.exe')) {
+              $record.authenticode_status = (Get-AuthenticodeSignature -LiteralPath $path).Status.ToString()
+            }
+            $record
+          })
+          [ordered]@{
+            schema_version = 1
+            kind = 'windows-debug-validation'
+            configuration = 'Debug'
+            repository = $env:GITHUB_REPOSITORY
+            source_commit = $sourceCommit
+            upstream_commit = $upstreamCommit
+            workflow_run_id = $env:GITHUB_RUN_ID
+            workflow_run_attempt = $env:GITHUB_RUN_ATTEMPT
+            telegram_api_credentials = 'placeholder; registered application credentials not used'
+            production_signing_step_used = $false
+            acceptance = [ordered]@{
+              installer_completed = $true
+              installed_exe_sha256_matches_build = $true
+              fresh_profile_log_created = $true
+              startup_seconds = 20
+              login_verified = $false
+              ui_feature_runtime_verified = $false
+              vpn_connectivity_verified = $false
+            }
+            files = $files
+          } | ConvertTo-Json -Depth 6 |
+            Set-Content -LiteralPath (Join-Path $artifactRoot 'provenance.json') -Encoding utf8
+      - name: Retain the private Debug validation candidate
+        if: steps.validation-package.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AriGram-Windows-x64-Debug-validation-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            validation-candidate/portable/AriGram.exe
+            validation-candidate/portable/LICENSE
+            validation-candidate/portable/LEGAL
+            validation-candidate/portable/AriGramForcePortable/README.txt
+            validation-candidate/installer/AriGram-Setup-x64.exe
+            validation-candidate/README.txt
+            validation-candidate/provenance.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
