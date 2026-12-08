@@ -21,6 +21,9 @@ int main(int argc, char **argv) {
     const auto request = ConnectRequest(*profile, 1500, {"0.0.0.0/0", "::/0"});
     const auto parsed = ParseRequest(request, 1000);
     check(parsed && parsed->operation == Operation::Connect && parsed->profile->host == profile->host && parsed->expiresAt == 1500, "round trip");
+    check(parsed && !parsed->autoReconnect, "legacy/default reconnect OFF");
+    const auto automatic = ParseRequest(ConnectRequest(*profile, 1500, {"0.0.0.0/0", "::/0"}, true), 1000);
+    check(automatic && automatic->autoReconnect, "explicit opt-in reconnect");
     check(ParseRequest(Command("status"), 1000)->operation == Operation::Status, "status");
     check(ParseRequest(Command("disconnect"), 1000)->operation == Operation::Disconnect, "disconnect");
     check(ParseRequest(Command("recover"), 1000)->operation == Operation::Recover, "recover");
@@ -39,6 +42,10 @@ int main(int argc, char **argv) {
     check(rejects("expires_at", 1001.1), "fractional expiry");
     check(rejects("expires_at", "1500"), "typed expiry");
     check(rejects("uri", "vless://not-valid"), "strict profile");
+    check(rejects("auto_reconnect", "true"), "typed reconnect flag");
+    check(rejects("auto_reconnect", 1), "numeric reconnect rejected");
+    check(rejects("auto_reconnect", QJsonValue()), "null reconnect rejected");
+    check(rejects("reconnect_forever", true), "unknown reconnect knobs rejected");
     check(rejects("prefixes", QJsonArray()), "empty split");
     check(rejects("prefixes", QJsonArray{"0.0.0.0/33"}), "ipv4 mask");
     check(rejects("prefixes", QJsonArray{"::/129"}), "ipv6 mask");

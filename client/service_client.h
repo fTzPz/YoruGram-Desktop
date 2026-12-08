@@ -7,11 +7,11 @@ namespace AriVpnClient {
 class ServiceClient final : public QObject {
     Q_OBJECT
 public:
-    enum class State { Idle, Starting, Verifying, Ready, Blocked, Unavailable };
+    enum class State { Idle, Starting, Verifying, Ready, Stopping, Blocked, Unavailable };
     explicit ServiceClient(QObject *parent = nullptr);
     ~ServiceClient() override;
     void observe();
-    void start(const Profile &, qint64 expiresAt, const QStringList &prefixes);
+    void start(const Profile &, qint64 expiresAt, const QStringList &prefixes, bool autoReconnect = false);
     void disconnectTunnel();
     State state() const { return _state; }
     bool requiresDisconnect() const { return _owns; }

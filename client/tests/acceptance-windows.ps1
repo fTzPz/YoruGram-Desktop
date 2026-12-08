@@ -100,6 +100,9 @@ $attempted = $false
 try {
     Run-Check 'arivpn_client_test.exe'
     Run-Check 'arivpn_service_protocol_test.exe'
+    Run-Check 'arivpn_service_recovery_test.exe'
+    Run-Check 'arivpn_service_probe_epoch_test.exe'
+    Run-Check 'arivpn_cloud_test.exe'
     $exe = Join-Path $Bundle 'AriVPN.exe'
     $preview = Join-Path $OutputDirectory 'empty-window.png'
     $process = Start-Process -FilePath $exe -ArgumentList @('--render-preview', ('"' + $preview + '"')) -PassThru

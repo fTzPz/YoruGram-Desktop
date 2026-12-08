@@ -1,6 +1,8 @@
 // Experimental privileged boundary. Built only with ARIVPN_EXPERIMENTAL_SYSTEM_TUN.
 #include "windows_tunnel.h"
 #include "engine.h"
+#include "service_recovery.h"
+#include "service_probe_epoch.h"
 #include <winsock2.h>
 #include <windows.h>
 #include <sddl.h>
@@ -139,15 +141,20 @@ public:
         _clock.start();
         _timer.setInterval(1000);
         connect(&_timer, &QTimer::timeout, this, [this] {
-            if (_state == u"starting" || _state == u"verifying" || _state == u"ready") {
+            if (_state == u"recovering") {
+                if (_tunnel.guard() != WindowsTunnel::Guard::Present) fail("guard_unknown");
+                else if (!leaseValid()) fail("lease_expired");
+                else if (_recovery.begin(_clock.elapsed(), true, true)) retry();
+            } else if (_state == u"starting" || _state == u"verifying" || _state == u"ready") {
                 if (_process.state() == QProcess::Running && _tunnel.guard() != WindowsTunnel::Guard::Present) fail("guard_unknown");
-                else if (_clock.elapsed() - _heartbeat > kHeartbeatSeconds * 1000
-                    || QDateTime::currentSecsSinceEpoch() >= _expires) fail("lease_expired");
+                else if (!leaseValid()) fail("lease_expired");
                 else if (_clock.elapsed() >= _probeDue && _process.state() == QProcess::Running && !_probing) probe();
             }
         });
         _timer.start();
         connect(&_process, &QProcess::started, this, [this] {
+            if (!leaseValid()) { fail("lease_expired"); return; }
+            if (_tunnel.guard() != WindowsTunnel::Guard::Present) { fail("guard_unknown"); return; }
             auto job = CreateJobObjectW(nullptr, nullptr);
             auto limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION{};
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -164,26 +171,11 @@ public:
         });
         connect(&_process, &QProcess::errorOccurred, this, [this] { if (!_stopping) fail("core_failed"); });
         connect(&_process, &QProcess::finished, this, [this] { if (!_stopping) fail("core_exited"); });
-        connect(&_probe, &QSslSocket::encrypted, this, [this] {
-            _probe.write("GET /cdn-cgi/trace HTTP/1.1\r\nHost: 1.1.1.1\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n");
-        });
-        connect(&_probe, &QSslSocket::readyRead, this, [this] {
-            _response += _probe.readAll();
-            if (_response.size() > 65536) { fail("probe_too_large"); return; }
-            if (_response.contains("\r\n\r\n")) {
-                if (!_response.startsWith("HTTP/1.1 200 ") && !_response.startsWith("HTTP/1.0 200 ")) { fail("probe_failed"); return; }
-                _latency = _clock.elapsed() - _probeStarted; _state = QStringLiteral("ready");
-                _probing = false; _probeDeadline.stop(); _probe.abort(); _response.clear();
-                _probeDue = _clock.elapsed() + 30000;
-            }
-        });
-        connect(&_probe, &QSslSocket::errorOccurred, this, [this] { if (_probing && !_stopping) fail("probe_failed"); });
-        _probeDeadline.setSingleShot(true);
-        connect(&_probeDeadline, &QTimer::timeout, this, [this] { fail("probe_timeout"); });
+
     }
     ~Controller() override { shutdown(); }
     bool shutdown() {
-        _shuttingDown = true; ++_generation; _timer.stop();
+        _shuttingDown = true; ++_generation; _timer.stop(); cancelRecovery();
         const auto stopped = stopCore();
         if (stopped) _tunnel.removeAdapter();
         return stopped;
@@ -195,7 +187,7 @@ public:
         if (!owns && !(request.operation == Operation::Recover && peer.admin)) return response("busy");
         if (request.operation == Operation::Status) { _heartbeat = _clock.elapsed(); return response(); }
         if (request.operation == Operation::Disconnect || request.operation == Operation::Recover) {
-            ++_generation;
+            ++_generation; cancelRecovery();
             if (!stopCore()) { _state = QStringLiteral("blocked"); return response("core_stop_failed"); }
             _tunnel.removeAdapter();
             if (!_tunnel.release()) { _state = QStringLiteral("blocked"); return response("recovery_failed"); }
@@ -205,10 +197,13 @@ public:
         if (!_initialized || !request.profile || _state != u"idle" || _tunnel.blocked()) return response("not_available");
         if (!VerifiedFile(_core, Engine::ExpectedCoreHash(), 128 * 1024 * 1024)) return response("core_integrity");
         _owner = peer.sid; _heartbeat = _clock.elapsed(); _expires = request.expiresAt;
+        _leaseDeadline = _clock.elapsed() + qMax<qint64>(0, request.expiresAt - QDateTime::currentSecsSinceEpoch()) * 1000;
+        _active = request; _endpoint = {}; _recovery.reset(request.autoReconnect);
         _state = QStringLiteral("starting"); _error.clear();
         const auto generation = ++_generation;
         QHostInfo::lookupHost(request.profile->host, this, [this, request, generation](const QHostInfo &host) {
             if (generation != _generation) return;
+            if (!leaseValid()) { fail("lease_expired"); return; }
             auto address = QHostAddress();
             auto physical = QString();
             for (const auto &candidate : host.addresses()) {
@@ -220,34 +215,56 @@ public:
             auto journal = QSaveFile(_journal);
             const auto bytes = QJsonDocument(QJsonObject{{"version", 1}, {"sid", _owner}}).toJson(QJsonDocument::Compact);
             if (!journal.open(QIODevice::WriteOnly) || journal.write(bytes) != bytes.size() || !journal.commit()) { fail("journal_failed"); return; }
-            if (!_tunnel.createAdapter() || !_tunnel.arm(_core, address, quint16(request.profile->port), request.prefixes)) {
-                fail("guard_failed"); return;
-            }
-            auto reservation = QTcpServer();
-            if (!reservation.listen(QHostAddress::LocalHost, 0)) { fail("listener_failed"); return; }
-            auto profile = *request.profile; profile.host = address.toString();
-            _configuration = TunnelConfiguration(profile, physical, request.prefixes, reservation.serverPort(),
-                QUuid::createUuid().toString(QUuid::Id128), QUuid::createUuid().toString(QUuid::Id128));
-            _process.setProgram(_core);
-            _process.setArguments({"run", "-config", "stdin:", "-format", "json"});
-            _process.setWorkingDirectory(QFileInfo(_core).absolutePath());
-            _process.setStandardOutputFile(QProcess::nullDevice()); _process.setStandardErrorFile(QProcess::nullDevice());
-            auto environment = QProcessEnvironment(); environment.insert("SystemRoot", qEnvironmentVariable("SystemRoot"));
-            _process.setProcessEnvironment(environment);
-            _process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
-            reservation.close(); _process.start();
+            _endpoint = address;
+            startCore(request, address, physical, false);
         });
         return response();
     }
 private:
+    bool leaseValid() const {
+        return !_shuttingDown && !_owner.isEmpty() && _clock.elapsed() - _heartbeat <= kHeartbeatSeconds * 1000
+            && _clock.elapsed() < _leaseDeadline && QDateTime::currentSecsSinceEpoch() < _expires;
+    }
+    void cancelRecovery() { _recovery.cancel(); _active.reset(); _endpoint = {}; }
+    void retry() {
+        if (!_active || !_active->profile || !leaseValid() || !GlobalAddress(_endpoint)) { fail("lease_expired"); return; }
+        if (!VerifiedFile(_core, Engine::ExpectedCoreHash(), 128 * 1024 * 1024)) { fail("core_integrity"); return; }
+        // The old adapter was removed while the persistent guard stayed in force.
+        // Only the already authorized endpoint is retried; no new DNS exception is opened.
+        const auto physical = _tunnel.physicalInterface(_endpoint);
+        if (physical.isEmpty()) { fail("no_safe_uplink"); return; }
+        _state = QStringLiteral("starting"); _error.clear();
+        startCore(*_active, _endpoint, physical, true);
+    }
+    void startCore(const Request &request, const QHostAddress &address, const QString &physical, bool replacement) {
+        if (!leaseValid()) { fail("lease_expired"); return; }
+        if (!_tunnel.createAdapter() || !_tunnel.arm(_core, address, quint16(request.profile->port), request.prefixes, replacement)) {
+            fail("guard_failed"); return;
+        }
+        if (!leaseValid()) { fail("lease_expired"); return; }
+        auto reservation = QTcpServer();
+        if (!reservation.listen(QHostAddress::LocalHost, 0)) { fail("listener_failed"); return; }
+        auto profile = *request.profile; profile.host = address.toString();
+        _configuration = TunnelConfiguration(profile, physical, request.prefixes, reservation.serverPort(),
+            QUuid::createUuid().toString(QUuid::Id128), QUuid::createUuid().toString(QUuid::Id128));
+        _process.setProgram(_core);
+        _process.setArguments({"run", "-config", "stdin:", "-format", "json"});
+        _process.setWorkingDirectory(QFileInfo(_core).absolutePath());
+        _process.setStandardOutputFile(QProcess::nullDevice()); _process.setStandardErrorFile(QProcess::nullDevice());
+        auto environment = QProcessEnvironment(); environment.insert("SystemRoot", qEnvironmentVariable("SystemRoot"));
+        _process.setProcessEnvironment(environment);
+        _process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+        reservation.close(); _process.start();
+    }
     QByteArray response(const QString &error = {}) const {
         const auto guard = _tunnel.guard();
         const auto detail = guard == WindowsTunnel::Guard::Unknown ? QStringLiteral("guard_unknown") : error.isEmpty() ? _error : error;
         return QJsonDocument(QJsonObject{{"version", 1}, {"state", _state}, {"guard", guard == WindowsTunnel::Guard::Present},
-            {"latency_ms", _latency}, {"error", detail}}).toJson(QJsonDocument::Compact);
+            {"latency_ms", _latency}, {"error", detail}, {"recovery_attempt", _recovery.attempts()},
+            {"retry_after_ms", _recovery.pending() ? qMax<qint64>(0, _recovery.due() - _clock.elapsed()) : 0}}).toJson(QJsonDocument::Compact);
     }
     bool stopCore() {
-        _stopping = true; _probing = false; _probeDeadline.stop(); _probe.abort();
+        _stopping = true; stopProbe();
         _process.kill(); _process.waitForFinished(3000);
         if (_job) CloseHandle(_job); _job = nullptr;
         if (_process.state() != QProcess::NotRunning) _process.waitForFinished(1500);
@@ -259,26 +276,71 @@ private:
         const auto stopped = stopCore();
         if (stopped) _tunnel.removeAdapter();
         _error = stopped ? QString::fromLatin1(error) : QStringLiteral("core_stop_failed");
+        const auto retryable = _error == u"probe_failed" || _error == u"probe_timeout"
+            || _error == u"tun_address_unavailable" || _error == u"core_exited"
+            || _error == u"core_failed" || _error == u"no_safe_uplink";
+        if (retryable && _active && GlobalAddress(_endpoint)
+                && _recovery.schedule(_clock.elapsed(), leaseValid(), _tunnel.guard() == WindowsTunnel::Guard::Present, stopped)) {
+            _state = QStringLiteral("recovering"); return;
+        }
+        cancelRecovery();
         _state = _tunnel.blocked() ? QStringLiteral("blocked") : QStringLiteral("idle");
         if (_state == u"idle") { _owner.clear(); if (!_journal.isEmpty()) QFile::remove(_journal); }
     }
+    bool probeCurrent(ProbeEpoch::Token token) const {
+        return _probe && leaseValid() && _probeEpoch.current(token, _state == u"verifying",
+            _process.state() == QProcess::Running, _stopping, _shuttingDown);
+    }
+    void stopProbe() {
+        _probeEpoch.cancel(); _probing = false; _response.clear();
+        if (_probe) {
+            auto socket = _probe.release();
+            socket->disconnect(this); socket->abort(); socket->deleteLater();
+        }
+    }
     void probe() {
-        _state = QStringLiteral("verifying"); _probing = true; _probeStarted = _clock.elapsed(); _response.clear();
-        _probe.setProxy(QNetworkProxy::NoProxy); _probe.setPeerVerifyMode(QSslSocket::VerifyPeer);
-        _probe.setProtocol(QSsl::TlsV1_2OrLater);
-        if (!_probe.bind(QHostAddress(QStringLiteral("198.18.25.1")))) { fail("tun_address_unavailable"); return; }
-        _probe.connectToHostEncrypted(QStringLiteral("1.1.1.1"), 443);
-        _probeDeadline.start(10000);
+        stopProbe();
+        _state = QStringLiteral("verifying"); _latency = -1; _probing = true; _probeStarted = _clock.elapsed();
+        const auto token = _probeEpoch.begin();
+        _probe = std::make_unique<QSslSocket>();
+        const auto socket = _probe.get();
+        connect(socket, &QSslSocket::encrypted, this, [this, socket, token] {
+            if (!probeCurrent(token)) return;
+            socket->write("GET /cdn-cgi/trace HTTP/1.1\r\nHost: 1.1.1.1\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n");
+        });
+        connect(socket, &QSslSocket::readyRead, this, [this, socket, token] {
+            if (!probeCurrent(token)) return;
+            _response += socket->readAll();
+            if (_response.size() > 65536) { fail("probe_too_large"); return; }
+            if (_response.contains("\r\n\r\n")) {
+                if (!_response.startsWith("HTTP/1.1 200 ") && !_response.startsWith("HTTP/1.0 200 ")) { fail("probe_failed"); return; }
+                if (_tunnel.guard() != WindowsTunnel::Guard::Present) { fail("guard_unknown"); return; }
+                _latency = _clock.elapsed() - _probeStarted; _state = QStringLiteral("ready"); _error.clear();
+                stopProbe(); _probeDue = _clock.elapsed() + 30000;
+            }
+        });
+        connect(socket, &QSslSocket::errorOccurred, this, [this, token] {
+            if (probeCurrent(token)) fail("probe_failed");
+        });
+        QTimer::singleShot(10000, this, [this, token] { if (probeCurrent(token)) fail("probe_timeout"); });
+        socket->setProxy(QNetworkProxy::NoProxy); socket->setPeerVerifyMode(QSslSocket::VerifyPeer);
+        socket->setProtocol(QSsl::TlsV1_2OrLater);
+        if (!socket->bind(QHostAddress(QStringLiteral("198.18.25.1")))) { fail("tun_address_unavailable"); return; }
+        socket->connectToHostEncrypted(QStringLiteral("1.1.1.1"), 443);
     }
     QString _directory, _journal, _core, _owner, _error, _state = QStringLiteral("idle");
     WindowsTunnel _tunnel;
+    RecoveryBudget _recovery;
+    std::optional<Request> _active;
+    QHostAddress _endpoint;
     QProcess _process;
-    QSslSocket _probe;
-    QTimer _timer, _probeDeadline;
+    std::unique_ptr<QSslSocket> _probe;
+    ProbeEpoch _probeEpoch;
+    QTimer _timer;
     QElapsedTimer _clock;
     QByteArray _configuration, _response;
     quint64 _generation = 0;
-    qint64 _heartbeat = 0, _expires = 0, _probeDue = 0, _probeStarted = 0, _latency = -1;
+    qint64 _heartbeat = 0, _expires = 0, _leaseDeadline = 0, _probeDue = 0, _probeStarted = 0, _latency = -1;
     HANDLE _job = nullptr;
     bool _initialized = false, _stopping = false, _probing = false, _shuttingDown = false;
 };

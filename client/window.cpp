@@ -1,5 +1,7 @@
 #include "window.h"
 #include "native_pairing.h"
+#include "native_cloud_dialog.h"
+#include <QEvent>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -56,11 +58,14 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
             [this, trustedOrigin](const NativeCredential &credential) {
                 return _vault->saveNative(trustedOrigin, credential);
             }, [this] { return _vault->removeNative(); });
+        _cloud = std::make_unique<NativeCloud>(trustedOrigin,
+            [this](const QByteArray &payload) { return _vault->saveCloud(payload); },
+            [this] { return _vault->removeCloud(); });
     }
 #else
     _corePath = QCoreApplication::applicationDirPath() + QStringLiteral("/core/xray");
 #endif
-    setStyleSheet(QStringLiteral(R"(
+    _baseStyle = QStringLiteral(R"(
         QWidget { background: #10101b; color: #eeedf8; font-size: 14px; }
         QLabel#brand { font-size: 32px; font-weight: 700; }
         QLabel#eyebrow { color: #b7a3ff; font-size: 12px; font-weight: 600; }
@@ -85,7 +90,8 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
         QListWidget::item:hover { background: #29203d; }
         QScrollBar:vertical { width: 10px; background: #171523; }
         QScrollBar::handle:vertical { background: #534264; border-radius: 5px; min-height: 28px; }
-    )"));
+    )");
+    applyCloudAppearance();
 
     const auto root = new QVBoxLayout(this);
     root->setContentsMargins(30, 26, 30, 24);
@@ -103,6 +109,11 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
         const auto origin = NativeOrigin(_origin);
         if (!origin.isEmpty()) QDesktopServices::openUrl(origin);
     });
+#ifdef Q_OS_WIN
+    const auto cloudButton = new QPushButton(QStringLiteral("Cloud"));
+    cloudButton->setEnabled(_cloud && !_cloud->origin().isEmpty()); header->addWidget(cloudButton);
+    connect(cloudButton, &QPushButton::clicked, this, [this] { ShowNativeCloudDialog(this, _cloud.get()); });
+#endif
     root->addLayout(header);
 
     const auto card = new QFrame;
@@ -137,6 +148,10 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     const auto modeRow = new QHBoxLayout;
     modeRow->addWidget(_mode); modeRow->addWidget(_prefixes, 1);
     root->addLayout(modeRow);
+    _recoverTunnel = new QCheckBox(QStringLiteral("Восстанавливать системный туннель после сбоя · до 6 попыток"));
+    _recoverTunnel->setChecked(false);
+    _recoverTunnel->setToolTip(QStringLiteral("Только текущий узел и разрешённые сети. Паузы 5–160 с; защита WFP остаётся между попытками. Отключение, выход, истечение доступа и потеря связи с клиентом отменяют восстановление. HTTPS не подтверждает exit IP, DNS или скорость."));
+    root->addWidget(_recoverTunnel);
     connect(_mode, &QComboBox::currentIndexChanged, this, [this] {
         _notice->setText(_mode->currentData().toBool()
             ? QStringLiteral("Экспериментальный режим: приёмка Windows, DNS и IPv6 ещё не завершена. После сбоя защита остаётся включённой до явного отключения.")
@@ -275,16 +290,18 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
         if (!current || !subscription) return;
         const auto index = current->data(Qt::UserRole).toInt();
         auto systemTunnel = false;
+        auto autoReconnect = false;
         auto prefixes = QStringList{QStringLiteral("0.0.0.0/0"), QStringLiteral("::/0")};
 #ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
         systemTunnel = _mode->currentData().toBool();
+        autoReconnect = systemTunnel && _recoverTunnel->isChecked();
         prefixes = _prefixes->text().split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
         if (systemTunnel && Service::NormalizePrefixes(prefixes).isEmpty()) {
             showError(QStringLiteral("Укажите до 64 корректных сетей CIDR, например 0.0.0.0/0, ::/0.")); return;
         }
 #endif
         _engine.start(subscription->profiles[index], subscription->expiresAt, _corePath,
-            QUrl(QStringLiteral("https://www.gstatic.com/generate_204")), QSslConfiguration::defaultConfiguration(), systemTunnel, prefixes);
+            QUrl(QStringLiteral("https://www.gstatic.com/generate_204")), QSslConfiguration::defaultConfiguration(), systemTunnel, prefixes, autoReconnect);
     });
 #ifdef Q_OS_WIN
     if (_vault && _vault->exists()) {
@@ -325,6 +342,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
             }
         });
         connect(_pairing.get(), &NativePairing::changed, this, [this] {
+            if (_cloud) _cloud->bindVpnToken(_pairing->cloudRequestToken());
             const auto useNative = _pairing->state() != NativePairing::State::SignedOut;
             if (useNative != _nativeMode) {
                 _nativeMode = useNative;
@@ -341,15 +359,53 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
             rebuildServers();
             renderState();
         });
+        if (_cloud) {
+            connect(_cloud.get(), &NativeCloud::changed, this, [this] { applyCloudAppearance(); rebuildServers(); });
+            if (_vault->hasCloud()) _cloud->restore(_vault->loadCloud().value_or(QByteArray("{}")));
+        }
         if (_vault->hasNative()) {
             auto saved = _vault->loadNative(NativeOrigin(_origin));
             if (saved && _pairing->configured()) _pairing->restore(std::move(*saved));
             else _unreadablePairing = true;
         }
+        if (_cloud) _cloud->bindVpnToken(_pairing->cloudRequestToken());
     }
 #endif
     renderState();
     if (!preview) _engine.observeSystem();
+}
+
+void Window::applyCloudAppearance() {
+    auto theme = QStringLiteral("dark");
+#ifdef Q_OS_WIN
+    if (_cloud) theme = _cloud->theme();
+#endif
+    const auto light = theme == u"light" || (theme == u"system" && qApp->palette().color(QPalette::Window).lightness() >= 128);
+    const auto key = theme + (light ? u"/light" : u"/dark");
+    if (_cloudThemeKey == key || _baseStyle.isEmpty()) return;
+    _cloudThemeKey = key;
+    auto style = _baseStyle;
+    if (light) {
+        const auto colors = QList<QPair<QString, QString>>{
+            {"#10101b", "#f4f2fa"}, {"#eeedf8", "#251d38"}, {"#b7a3ff", "#7150c8"},
+            {"#a4a1b9", "#716a80"}, {"#bca7ff", "#7150c8"}, {"#1a182b", "#ffffff"},
+            {"#343044", "#ddd5ea"}, {"#29243b", "#eee8f8"}, {"#4a405e", "#d6cae8"},
+            {"#38304e", "#e0d4f4"}, {"#6a6479", "#9a93a6"}, {"#302a3d", "#ddd5ea"},
+            {"#40334f", "#e0d7ed"}, {"#867698", "#b1a2c6"}, {"#1b1929", "#ffffff"},
+            {"#41384e", "#d6cae8"}, {"#171523", "#ffffff"}, {"#332c43", "#ddd5ea"},
+            {"#292335", "#eee8f8"}, {"#382853", "#e4d7fa"}, {"#f3edff", "#251d38"},
+            {"#29203d", "#f1eafa"}, {"#534264", "#c5b7d9"}};
+        for (const auto &color : colors) style.replace(color.first, color.second);
+    } else if (theme == u"amoled") {
+        style.replace("#10101b", "#000000").replace("#1a182b", "#101014")
+            .replace("#171523", "#09090c").replace("#1b1929", "#101014");
+    }
+    setStyleSheet(style);
+}
+
+void Window::changeEvent(QEvent *event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::ApplicationPaletteChange) applyCloudAppearance();
 }
 
 void Window::importData(const QByteArray &data) {
@@ -465,6 +521,7 @@ void Window::renderSubscription() {
 }
 
 void Window::rebuildServers() {
+    const auto selectedId = _servers->currentItem() ? _servers->currentItem()->data(Qt::UserRole + 1).toString() : QString();
     _servers->clear();
     _emptyServers->setVisible(true);
     const auto subscription = activeSubscription();
@@ -478,12 +535,20 @@ void Window::rebuildServers() {
             || (!_country->currentData().toString().isEmpty()
                 && _country->currentData().toString() != profile.country)) continue;
         const auto country = profile.country.isEmpty() ? QStringLiteral("Личный") : profile.country;
-        const auto text = QStringLiteral("%1  ·  %2\nVLESS / REALITY%3")
+        auto text = QStringLiteral("%1  ·  %2\nVLESS / REALITY%3")
             .arg(country, profile.name, profile.tier.isEmpty() ? QString() : QStringLiteral("  ·  ") + profile.tier);
+#ifdef Q_OS_WIN
+        if (_nativeMode && _cloud && _cloud->favorite(profile.id)) text.prepend(QStringLiteral("★  "));
+#endif
         const auto item = new QListWidgetItem(text, _servers);
         item->setData(Qt::UserRole, i);
+        item->setData(Qt::UserRole + 1, profile.id);
     }
-    if (_servers->count()) _servers->setCurrentRow(0);
+    if (_servers->count()) {
+        auto row = 0;
+        for (auto i = 0; i < _servers->count(); ++i) if (_servers->item(i)->data(Qt::UserRole + 1).toString() == selectedId) row = i;
+        _servers->setCurrentRow(row);
+    }
     _emptyServers->setVisible(_servers->count() == 0);
 }
 
@@ -509,6 +574,7 @@ void Window::renderState() {
 #ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
     _mode->setEnabled(available);
     _prefixes->setEnabled(available && _mode->currentData().toBool());
+    _recoverTunnel->setEnabled(available && _mode->currentData().toBool());
     _core->setEnabled(available && !_mode->currentData().toBool());
     if (_engine.systemMode() && !_mode->currentData().toBool()) {
         const auto blocker = QSignalBlocker(_mode); _mode->setCurrentIndex(1);
@@ -521,6 +587,7 @@ void Window::renderState() {
     _copy->setEnabled(state == Engine::State::Ready && !_engine.systemMode());
     _status->setText(state == Engine::State::Ready ? (_engine.systemMode() ? QStringLiteral("HTTPS через системный туннель работает") : QStringLiteral("Защищённый прокси работает"))
         : state == Engine::State::Starting || state == Engine::State::Verifying ? QStringLiteral("Подключение")
+        : state == Engine::State::Stopping ? QStringLiteral("Отключение…")
         : state == Engine::State::Failed ? QStringLiteral("Нужно проверить подключение")
         : QStringLiteral("Отключено"));
     if (_tray) {

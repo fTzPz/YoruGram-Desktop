@@ -1,5 +1,19 @@
 # AriVPN Desktop — own client
 
+## 0.1.4-alpha integration candidate
+
+This version combines separate, consent-scoped Cloud preferences with measured
+connection health and finite opt-in system-service recovery. The ordinary proxy
+build retains the default-OFF system gate and installs no service. The experimental
+archive requires the native checks in [CONNECTION_ACCEPTANCE.md](CONNECTION_ACCEPTANCE.md).
+Cloud requires a configured own HTTPS backend and browser approval described in
+[CLOUD.md](CLOUD.md). No service origin is selected by the source default, and
+no bundled credential or production-ready native claim is introduced.
+
+
+Separate native Cloud consent, supported preferences, recovery and acceptance
+are documented in [CLOUD.md](CLOUD.md). Full AriGram messenger patches are unchanged.
+
 A separate Qt client in the existing AriGram Desktop repository. It uses
 AriGram's dark/violet visual language and the backend's version 1 subscription
 format. It contains no Quattro code, assets, installer or subscription keys.
@@ -281,6 +295,22 @@ from presence of an IPv6 route. OS boot/BFE restart, service crash, reverse-flow
 ALE reauthorization, sleep/network change, malformed IPC flooding and manual
 uninstall/upgrade are additional native gates. Cross-compilation, protocol tests
 and Xray `-test` configuration validation do not replace them.
+
+### Opt-in finite service recovery
+
+The gated system candidate now offers a default-off checkbox for at most six
+retries of the same authorized endpoint, with 5/10/20/40/80/160-second delays.
+The existing persistent WFP guard stays installed between attempts; replacement
+for a new TUN LUID is a single explicit transaction. Failures abort the transaction.
+Expired access, missing heartbeat, unknown guard state, failed core integrity,
+explicit disconnect and shutdown cancel the remaining attempts. Fresh TLS probes
+use per-socket epochs so stale callbacks cannot restore Ready after recovery/OFF.
+The ordinary proxy mode is unchanged.
+
+[Recovery contract and native acceptance](CONNECTION_ACCEPTANCE.md) records the
+required WFP/network-switch/late-result tests. The fixed TUN-bound Cloudflare
+HTTPS check proves reachability only, not exit IP, DNS, IPv6 or speed. The new
+service remains a candidate until these Windows device checks pass.
 
 ### Sources and dependencies
 

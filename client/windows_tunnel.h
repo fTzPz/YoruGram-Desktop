@@ -13,7 +13,8 @@ public:
     Guard guard() const;
     bool blocked() const;
     bool createAdapter();
-    bool arm(const QString &corePath, const QHostAddress &endpoint, quint16 port, const QStringList &prefixes);
+    // Replacement is one WFP transaction: failure aborts to the previous guard.
+    bool arm(const QString &corePath, const QHostAddress &endpoint, quint16 port, const QStringList &prefixes, bool replaceExisting = false);
     bool release(); // Only explicit disconnect/recovery calls this.
     void removeAdapter();
     QString physicalInterface(const QHostAddress &endpoint) const;

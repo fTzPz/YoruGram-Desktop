@@ -4,6 +4,7 @@
 #include <QWidget>
 #ifdef Q_OS_WIN
 #include "subscription_vault.h"
+#include "native_cloud.h"
 #include <memory>
 #endif
 
@@ -25,6 +26,7 @@ public:
     void showInitial(bool background);
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
 private:
     void setupDesktop(bool preview);
     void quitClient();
@@ -39,6 +41,7 @@ private:
     void renderState();
     void showError(const QString &message);
     void copyProxy();
+    void applyCloudAppearance();
 #ifdef Q_OS_WIN
     void renderPairing();
     void pairingAction();
@@ -50,6 +53,7 @@ private:
 #ifdef Q_OS_WIN
     std::unique_ptr<SubscriptionVault> _vault;
     std::unique_ptr<NativePairing> _pairing;
+    std::unique_ptr<NativeCloud> _cloud;
     QByteArray _subscriptionPayload;
     QCheckBox *_remember = nullptr;
     QLabel *_pairStatus = nullptr;
@@ -58,6 +62,7 @@ private:
     bool _nativeMode = false;
     bool _unreadablePairing = false;
 #endif
+    QString _baseStyle, _cloudThemeKey;
     QNetworkAccessManager _network;
     Engine _engine;
     QLabel *_status = nullptr;
@@ -73,6 +78,7 @@ private:
 #ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
     QComboBox *_mode = nullptr;
     QLineEdit *_prefixes = nullptr;
+    QCheckBox *_recoverTunnel = nullptr;
 #endif
     QPushButton *_connect = nullptr;
     QPushButton *_paste = nullptr;

@@ -212,13 +212,22 @@ QString WindowsTunnel::physicalInterface(const QHostAddress &endpoint) const {
     return QString::fromWCharArray(iface.Alias);
 }
 
-bool WindowsTunnel::arm(const QString &corePath, const QHostAddress &endpoint, quint16 port, const QStringList &prefixes) {
-    if (!_impl->adapter || blocked() || FwpmTransactionBegin0(_impl->engine, 0)) return false;
+bool WindowsTunnel::arm(const QString &corePath, const QHostAddress &endpoint, quint16 port, const QStringList &prefixes, bool replaceExisting) {
+    const auto expected = replaceExisting ? Guard::Present : Guard::Clear;
+    if (!_impl->adapter || guard() != expected || FwpmTransactionBegin0(_impl->engine, 0)) return false;
+    auto ok = true;
+    if (replaceExisting) {
+        auto ids = QList<UINT64>(); bool disabled = false;
+        ok = _impl->filters(ids, &disabled) && !disabled && !ids.isEmpty();
+        for (const auto id : ids) if (ok && FwpmFilterDeleteById0(_impl->engine, id)) ok = false;
+        // Deletions remain invisible until the complete new policy commits.
+        if (!ok) { FwpmTransactionAbort0(_impl->engine); return false; }
+    }
     auto provider = FWPM_PROVIDER0{}; provider.providerKey = Provider; provider.flags = Persistent;
     provider.displayData.name = const_cast<LPWSTR>(L"AriVPN persistent network guard");
     provider.serviceName = const_cast<LPWSTR>(kName);
     auto status = FwpmProviderAdd0(_impl->engine, &provider, nullptr);
-    auto ok = status == ERROR_SUCCESS || status == FWP_E_ALREADY_EXISTS;
+    ok = status == ERROR_SUCCESS || status == FWP_E_ALREADY_EXISTS;
     auto sublayer = FWPM_SUBLAYER0{}; sublayer.subLayerKey = Sublayer; sublayer.flags = Persistent;
     sublayer.displayData.name = const_cast<LPWSTR>(L"AriVPN network guard"); sublayer.weight = 0xffff;
     sublayer.providerKey = const_cast<GUID *>(&Provider);

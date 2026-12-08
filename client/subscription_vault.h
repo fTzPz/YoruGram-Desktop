@@ -23,10 +23,15 @@ public:
     std::optional<NativeCredential> loadNative(const QUrl &origin) const;
     bool saveNative(const QUrl &origin, const NativeCredential &credential) const;
     bool removeNative() const;
+    bool hasCloud() const;
+    std::optional<QByteArray> loadCloud() const;
+    bool saveCloud(const QByteArray &payload) const;
+    bool removeCloud() const;
 
 private:
     QString _path;
     QString _nativePath;
+    QString _cloudPath;
     QLockFile _lock;
 };
 

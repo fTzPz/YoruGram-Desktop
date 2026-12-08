@@ -34,7 +34,7 @@ Engine::Engine(QObject *parent) : QObject(parent) {
         using S = ServiceClient::State;
         const auto state = _service->state();
         setState(state == S::Idle ? State::Idle : state == S::Ready ? State::Ready
-            : state == S::Starting ? State::Starting : state == S::Verifying ? State::Verifying : State::Failed,
+            : state == S::Starting ? State::Starting : state == S::Verifying ? State::Verifying : state == S::Stopping ? State::Stopping : State::Failed,
             _service->message());
     });
 #endif
@@ -109,16 +109,16 @@ QByteArray Engine::ExpectedCoreHash() {
 }
 
 void Engine::start(const Profile &profile, qint64 expiresAt, const QString &corePath,
-        const QUrl &probeUrl, const QSslConfiguration &tls, bool systemTunnel, const QStringList &prefixes) {
+        const QUrl &probeUrl, const QSslConfiguration &tls, bool systemTunnel, const QStringList &prefixes, bool autoReconnect) {
     if (_process.state() != QProcess::NotRunning || requiresDisconnect()) return;
 #ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
     if (systemTunnel) {
         _systemMode = true;
-        _service->start(profile, expiresAt, prefixes);
+        _service->start(profile, expiresAt, prefixes, autoReconnect);
         return;
     }
 #else
-    Q_UNUSED(prefixes);
+    Q_UNUSED(prefixes); Q_UNUSED(autoReconnect);
     if (systemTunnel) { fail(QStringLiteral("Системный VPN недоступен в этой сборке.")); return; }
 #endif
     stop();

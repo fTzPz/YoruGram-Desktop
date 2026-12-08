@@ -23,7 +23,7 @@ public:
     ~Engine() override;
     void start(const Profile &profile, qint64 expiresAt, const QString &corePath,
         const QUrl &probeUrl, const QSslConfiguration &tls = QSslConfiguration::defaultConfiguration(),
-        bool systemTunnel = false, const QStringList &prefixes = {QStringLiteral("0.0.0.0/0"), QStringLiteral("::/0")});
+        bool systemTunnel = false, const QStringList &prefixes = {QStringLiteral("0.0.0.0/0"), QStringLiteral("::/0")}, bool autoReconnect = false);
     void stop();
     void observeSystem();
     bool systemMode() const { return _systemMode; }

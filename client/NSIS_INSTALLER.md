@@ -12,7 +12,7 @@ These are explicit native acceptance steps before a release.
 ```sh
 python3 client/build_nsis_installer.py \
   --dist /absolute/path/to/verified/AriVPN \
-  --output /absolute/path/to/artifacts/AriVPN-0.1.3-alpha-Setup-x64.exe \
+  --output /absolute/path/to/artifacts/AriVPN-0.1.4-alpha-Setup-x64.exe \
   --makensis /absolute/path/to/nsis-3.13/makensis \
   --nsis-dir /absolute/path/to/nsis-3.13
 ```

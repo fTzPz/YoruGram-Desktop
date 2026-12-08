@@ -50,15 +50,15 @@ void ServiceClient::observe() {
     _poll.start();
     if (!_busy) send(Service::Command("status"));
 }
-void ServiceClient::start(const Profile &profile, qint64 expiresAt, const QStringList &prefixes) {
+void ServiceClient::start(const Profile &profile, qint64 expiresAt, const QStringList &prefixes, bool autoReconnect) {
     if (_owns || _busy) return;
     _poll.start();
     _owns = true; _disconnect = false; _state = State::Starting;
     _message = QStringLiteral("Служба подготавливает системный VPN…"); emit changed();
-    send(Service::ConnectRequest(profile, expiresAt, prefixes));
+    send(Service::ConnectRequest(profile, expiresAt, prefixes, autoReconnect));
 }
 void ServiceClient::disconnectTunnel() {
-    _disconnect = true;
+    _disconnect = true; _state = State::Stopping; _latency = -1;
     _message = QStringLiteral("Служба отключает туннель и восстанавливает сеть…"); emit changed();
     if (!_busy) send(Service::Command("disconnect"));
 }
@@ -89,11 +89,19 @@ void ServiceClient::finish() {
             : QStringLiteral("Системный VPN не запущен (%1).").arg(error);
     } else {
         _owns = true;
-        if (state == u"ready" && o["guard"].toBool()) {
+        if (_disconnect) {
+            _state = State::Stopping; _latency = -1;
+            _message = QStringLiteral("Отключение запрошено. Ожидается подтверждение службы; восстановление отменяется.");
+        } else if (state == u"recovering" && o["guard"].toBool()) {
+            _state = State::Starting; _latency = -1;
+            const auto attempt = o["recovery_attempt"].toInt();
+            const auto delay = qMax<qint64>(0, o["retry_after_ms"].toInteger()) / 1000;
+            _message = QStringLiteral("Защита сохранена. Восстановление %1 из 6 через %2 с (%3).").arg(attempt).arg(delay).arg(error);
+        } else if (state == u"ready" && o["guard"].toBool()) {
             _state = State::Ready; _latency = o["latency_ms"].toInteger(-1);
             _message = QStringLiteral("HTTPS через TUN проверен. Испытательный системный режим.");
         } else if (state == u"starting" || state == u"verifying") {
-            _state = state == u"starting" ? State::Starting : State::Verifying;
+            _state = state == u"starting" ? State::Starting : State::Verifying; _latency = -1;
             _message = QStringLiteral("Проверяется системный туннель…");
         } else {
             _state = State::Blocked; _latency = -1;

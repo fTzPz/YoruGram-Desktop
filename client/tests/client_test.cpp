@@ -209,6 +209,19 @@ int main(int argc, char **argv) {
         check(!vault.saveNative(trustedOrigin, {token, true, proof})
             && !vault.saveNative(trustedOrigin, {token, false, QByteArray("bad")}), "invalid cancellation state rejected");
         check(vault.removeNative() && !vault.hasNative(), "confirmed cancellation removes checkpoint");
+        const auto cloudPayload = QByteArray("{\"fixture\":\"separate-cloud-capability\"}");
+        check(vault.saveNative(trustedOrigin, {token, false}) && vault.saveCloud(cloudPayload) && vault.hasCloud(),
+            "Cloud has an independent DPAPI file beside native VPN");
+        auto cloudFile = QFile(directory.filePath(QStringLiteral("cloud.dpapi")));
+        check(cloudFile.open(QIODevice::ReadOnly), "Cloud ciphertext can be inspected without decrypting");
+        const auto cloudCiphertext = cloudFile.readAll(); cloudFile.close();
+        check(!cloudCiphertext.contains("separate-cloud-capability") && vault.loadCloud() == cloudPayload,
+            "Cloud capability round-trips encrypted under the Windows user");
+        check(!vault.saveCloud(QByteArray(32769, 'x')) && !vault.saveCloud("{\"x\":1,\"x\":2}"),
+            "Cloud vault rejects oversized or ambiguous JSON before encryption");
+        check(vault.removeCloud() && !vault.hasCloud() && vault.removeCloud() && vault.loadNative(trustedOrigin).has_value(),
+            "Cloud revoke removes only Cloud and leaves VPN login intact");
+        check(vault.removeNative(), "native fixture cleanup");
     }
 #endif
     const auto config = QJsonDocument::fromJson(XrayConfiguration(*profile, 12345,

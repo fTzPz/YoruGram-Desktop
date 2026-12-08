@@ -64,6 +64,7 @@ bool WriteEncrypted(const QString &path, QByteArray plain, int maximum) {
 SubscriptionVault::SubscriptionVault(const QString &directory)
 : _path(directory.isEmpty() ? QString() : QDir(directory).filePath(QStringLiteral("subscription.dpapi")))
 , _nativePath(directory.isEmpty() ? QString() : QDir(directory).filePath(QStringLiteral("pairing.dpapi")))
+, _cloudPath(directory.isEmpty() ? QString() : QDir(directory).filePath(QStringLiteral("cloud.dpapi")))
 , _lock(_path + QStringLiteral(".lock")) {
     _lock.setStaleLockTime(0);
     if (!_path.isEmpty() && QDir().mkpath(directory)) {
@@ -122,6 +123,24 @@ bool SubscriptionVault::remove() const {
 
 bool SubscriptionVault::hasNative() const {
     return available() && QFileInfo::exists(_nativePath);
+}
+
+bool SubscriptionVault::hasCloud() const { return available() && QFileInfo::exists(_cloudPath); }
+std::optional<QByteArray> SubscriptionVault::loadCloud() const {
+    if (!hasCloud()) return {};
+    auto decrypted = DpapiOutput{};
+    if (!ReadEncrypted(_cloudPath, 65536, decrypted)) return {};
+    const auto plain = QByteArrayView(reinterpret_cast<const char *>(decrypted.value.pbData), decrypted.value.cbData);
+    const auto prefix = QByteArray("AriVPN Cloud 1\n");
+    if (!plain.startsWith(prefix)) return {};
+    return plain.sliced(prefix.size()).toByteArray();
+}
+bool SubscriptionVault::saveCloud(const QByteArray &payload) const {
+    return available() && !payload.isEmpty() && payload.size() <= 32768 && StrictJson(payload)
+        && WriteEncrypted(_cloudPath, QByteArray("AriVPN Cloud 1\n") + payload, 65536);
+}
+bool SubscriptionVault::removeCloud() const {
+    return available() && (!hasCloud() || QFile::remove(_cloudPath));
 }
 
 std::optional<NativeCredential> SubscriptionVault::loadNative(const QUrl &origin) const {

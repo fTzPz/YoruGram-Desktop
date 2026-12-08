@@ -18,9 +18,10 @@ struct Request {
     std::optional<Profile> profile;
     qint64 expiresAt = 0;
     QStringList prefixes;
+    bool autoReconnect = false;
 };
 std::optional<Request> ParseRequest(const QByteArray &data, qint64 now);
-QByteArray ConnectRequest(const Profile &profile, qint64 expiresAt, const QStringList &prefixes);
+QByteArray ConnectRequest(const Profile &profile, qint64 expiresAt, const QStringList &prefixes, bool autoReconnect = false);
 QByteArray Command(const char *operation);
 QByteArray TunnelConfiguration(const Profile &profile, const QString &physicalInterface,
     const QStringList &prefixes, quint16 healthPort, const QString &healthUser, const QString &healthPassword);

@@ -55,9 +55,10 @@ std::optional<Request> ParseRequest(const QByteArray &data, qint64 now) {
         if (operation == u"recover") return Request{Operation::Recover};
         return {};
     }
-    if (!Keys(o, {"version", "operation", "uri", "expires_at", "prefixes"})
+    if ((!Keys(o, {"version", "operation", "uri", "expires_at", "prefixes"})
+        && !Keys(o, {"version", "operation", "uri", "expires_at", "prefixes", "auto_reconnect"}))
         || !o.value("uri").isString() || !o.value("expires_at").isDouble()
-        || !o.value("prefixes").isArray()) return {};
+        || !o.value("prefixes").isArray() || (o.contains("auto_reconnect") && !o.value("auto_reconnect").isBool())) return {};
     const auto number = o.value("expires_at").toDouble();
     if (number < 0 || number > 253402300799.0 || std::floor(number) != number) return {};
     const auto expiry = qint64(number);
@@ -71,15 +72,17 @@ std::optional<Request> ParseRequest(const QByteArray &data, qint64 now) {
     auto profile = ParseVless(o.value("uri").toString());
     if (!profile || prefixes.isEmpty()) return {};
     // The local service never grants an unlimited unattended session.
-    return Request{Operation::Connect, std::move(profile), expiry ? qMin(expiry, now + 86400) : now + 86400, prefixes};
+    return Request{Operation::Connect, std::move(profile), expiry ? qMin(expiry, now + 86400) : now + 86400, prefixes, o.value("auto_reconnect").toBool(false)};
 }
 
 QByteArray Command(const char *operation) {
     return QJsonDocument(QJsonObject{{"version", 1}, {"operation", QString::fromLatin1(operation)}}).toJson(QJsonDocument::Compact);
 }
-QByteArray ConnectRequest(const Profile &profile, qint64 expiresAt, const QStringList &prefixes) {
-    return QJsonDocument(QJsonObject{{"version", 1}, {"operation", "connect"}, {"uri", Uri(profile)},
-        {"expires_at", expiresAt}, {"prefixes", QJsonArray::fromStringList(prefixes)}}).toJson(QJsonDocument::Compact);
+QByteArray ConnectRequest(const Profile &profile, qint64 expiresAt, const QStringList &prefixes, bool autoReconnect) {
+    auto object = QJsonObject{{"version", 1}, {"operation", "connect"}, {"uri", Uri(profile)},
+        {"expires_at", expiresAt}, {"prefixes", QJsonArray::fromStringList(prefixes)}};
+    if (autoReconnect) object["auto_reconnect"] = true;
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
 QByteArray TunnelConfiguration(const Profile &profile, const QString &physicalInterface,

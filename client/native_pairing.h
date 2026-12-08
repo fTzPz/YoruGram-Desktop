@@ -35,6 +35,10 @@ public:
     bool busy() const { return !_reply.isNull(); }
     bool canStart() const;
     bool canCancel() const;
+    QByteArray cloudRequestToken() const {
+        return _state == State::SignedIn && !_credential.revoking && _credential.cancellationProof.isEmpty()
+            ? _credential.token : QByteArray();
+    }
 
     void start(const QString &name);
     void cancel();

@@ -33,7 +33,7 @@ if ($ExperimentalSystemTunnel) {
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tests/acceptance-windows.ps1') -Destination $dist
 $testRoot = if (Test-Path (Join-Path $BuildDirectory 'Release/AriVPN.exe')) { Join-Path $BuildDirectory 'Release' } else { $BuildDirectory }
-foreach ($test in @('arivpn_client_test.exe', 'arivpn_pairing_test.exe', 'arivpn_service_protocol_test.exe')) {
+foreach ($test in @('arivpn_client_test.exe', 'arivpn_pairing_test.exe', 'arivpn_service_protocol_test.exe', 'arivpn_service_recovery_test.exe', 'arivpn_service_probe_epoch_test.exe', 'arivpn_cloud_test.exe')) {
     Copy-Item -LiteralPath (Join-Path $testRoot $test) -Destination $dist
 }
 if ($InnoSetupCompiler) {
