@@ -2,7 +2,7 @@ name: AriGram Windows
 on:
   pull_request:
   push:
-    branches: [develop, 'feature/**']
+    branches: [develop, 'feature/**', 'work/**']
   workflow_dispatch:
 permissions:
   contents: read
