@@ -10,11 +10,11 @@ diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
 diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
 --- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
 +++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
-@@ -47,6 +47,7 @@
+@@ -47,2 +47,3 @@
  #include "settings/sections/arimoderation.h"
 +#include "settings/sections/arishield_status.h"
  #include "settings/sections/settings_advanced.h"
-@@ -959,6 +960,11 @@
+@@ -959,5 +959,10 @@
  		builder.addButton({
  			.id = u"arigram-moderation"_q,
  			.title = rpl::single(u"AriModeration"_q),
