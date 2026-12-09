@@ -32,7 +32,8 @@ index 610b107..5a8ae17 100644
 -	static const auto credentials = Word(
 +	static const auto requestFillers = uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s;
 +	static const auto credentials = Request(
- 		uR"((?:send|share|enter|provide|tell me|paste|forward|read out|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
+-		uR"((?:send|share|enter|provide|tell me|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
++		uR"((?:send|share|enter|provide|tell me|paste|forward|read out|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
 -		uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s
 -		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
 +		+ requestFillers
@@ -60,18 +61,3 @@ index 610b107..5a8ae17 100644
  	add(giveaway.match(text).hasMatch() && claim.match(text).hasMatch(), u"Розыгрыш с предложением забрать приз."_s,
  		u"Giveaway with a request to claim a prize."_s);
  	add(payment.match(text).hasMatch(), u"Предложение внести предоплату или комиссию."_s,
-diff --git a/Telegram/SourceFiles/settings/sections/arimoderation.cpp b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
-index 1cad16e..99823de 100644
---- a/Telegram/SourceFiles/settings/sections/arimoderation.cpp
-+++ b/Telegram/SourceFiles/settings/sections/arimoderation.cpp
-@@ -34,8 +34,9 @@ Result Inspect(const QString &text, const QString &rules, bool checkInvites) {
- 	}
- 
- 	static const auto newline = QRegularExpression(uR"(\r\n|[\r\n\x{0085}\x{2028}\x{2029}])"_s);
-+	// A numeric t.me/+ token opens a phone-number profile.
- 	static const auto invite = QRegularExpression(
--		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+)|tg://join\?invite=)[a-z0-9_-]+)"_s,
-+		uR"((?:^|[\s\p{Z}(\[\{"'«“‘<])(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:joinchat/|\+(?![0-9]+(?![a-z0-9_-])))|tg://join\?invite=)[a-z0-9_-]+)"_s,
- 		QRegularExpression::CaseInsensitiveOption);
- 	auto result = Result();
- 	auto seen = QSet<QString>();
