@@ -21,7 +21,8 @@ jobs:
           sudo apt-get install -y qt6-base-dev
           cmake -S tests -B "$RUNNER_TEMP/arigram-tests" -DARIGRAM_CLIENT_TREE="$GITHUB_WORKSPACE/upstream"
           cmake --build "$RUNNER_TEMP/arigram-tests" --config Release --target ariguard_message_test --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/arigram-tests" --output-on-failure -R '^ariguard_message_test  check-native-config:
+          ctest --test-dir "$RUNNER_TEMP/arigram-tests" --output-on-failure -R '^ariguard_message_test$'
+  check-native-config:
     needs: verify-source
     if: >-
       github.event_name == 'workflow_dispatch' &&
