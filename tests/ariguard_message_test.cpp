@@ -44,6 +44,17 @@ int main() {
 		Expect(u"Your Telegram login code has arrived"_s, clear),
 		Expect(u"OTP means one-time password"_s, clear),
 		Expect(u"Код авторизации действителен пять минут"_s, clear),
+		Expect(u"Paste your verification code"_s, high),
+		Expect(u"Forward the login code"_s, high),
+		Expect(u"Read out your OTP"_s, high),
+		Expect(u"Перешли код из уведомления"_s, high),
+		Expect(u"Продиктуйте код для входа"_s, high),
+		Expect(u"Вставьте одноразовый код"_s, high),
+		Expect(u"Перешлите код из Telegram"_s, high),
+		Expect(u"Продиктуй код из смс"_s, high),
+		Expect(u"Forward the meeting notes"_s, clear),
+		Expect(u"Вставьте ссылку на документ"_s, clear),
+		Expect(u"Код для входа уже отправлен"_s, clear),
 	};
 	for (const auto passed : checks) {
 		if (!passed) {

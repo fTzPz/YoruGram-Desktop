@@ -20,7 +20,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') ||
-      (github.ref == 'refs/heads/work/arigram-exe-acceptance-20261208' && github.event.repository.private == true))
+      (github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209' && github.event.repository.private == true))
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
     timeout-minutes: 5
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 330
     env:
       ARIGRAM_CONFIGURATION: ${{ github.ref == 'refs/heads/main' && 'Release' || 'Debug' }}
-      ARIGRAM_LOW_MEMORY_DEBUG: ${{ github.ref == 'refs/heads/work/arigram-exe-acceptance-20261208' && 'ON' || 'OFF' }}
+      ARIGRAM_LOW_MEMORY_DEBUG: ${{ github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209' && 'ON' || 'OFF' }}
       ARIGRAM_MSVC: '14.44'
       ARIGRAM_WINDOWS_SDK: '10.0.26100.0'
     steps:
@@ -226,7 +226,7 @@ jobs:
         id: validation-package
         if: >-
           github.event_name == 'workflow_dispatch' &&
-          (startsWith(github.ref, 'refs/heads/feature/') || github.ref == 'refs/heads/work/arigram-exe-acceptance-20261208') &&
+          (startsWith(github.ref, 'refs/heads/feature/') || github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209') &&
           github.event.repository.private == true &&
           env.ARIGRAM_CONFIGURATION == 'Debug'
         shell: pwsh

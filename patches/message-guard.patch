@@ -90,9 +90,9 @@ new file mode 100644
 +	}
 +
 +	static const auto credentials = Word(
-+		uR"((?:send|share|enter|provide|tell me|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
++		uR"((?:send|share|enter|provide|tell me|paste|forward|read out|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*|перешли\p{L}*|продикту\p{L}*|встав\p{L}*)\s+)"_s
 +		uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s
-+		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
++		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*|уведомления)|подтверждения|входа|авторизации|для\s+входа)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
 +	static const auto giveaway = Word(uR"(mr\.?\s*beast|мистер\s*бист|nitro|telegram\s+premium|розыгрыш\p{L}*|giveaway|приз\p{L}*|reward|prize|выиграл\p{L}*|you\s+won)"_s);
 +	static const auto claim = Word(uR"(claim|redeem|забер\p{L}*|получ\p{L}*|активиру\p{L}*|подтверд\p{L}*)"_s);
 +	static const auto payment = Word(uR"(pay\s+(?:a\s+)?(?:fee|tax|deposit)|upfront\s+(?:fee|payment)|оплат\p{L}*\s+(?:комисси\p{L}*|налог\p{L}*|депозит\p{L}*)|предоплат\p{L}*)"_s);
