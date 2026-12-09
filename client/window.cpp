@@ -126,7 +126,7 @@ QLabel *Label(const QString &text, const char *name = "") {
 
 Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(origin) {
     setWindowTitle(QStringLiteral("AriVPN • AriGram"));
-    resize(940, 720);
+    resize(940, 780);
     setMinimumSize(720, 620);
     _network.setProxy(QNetworkProxy::NoProxy);
 #ifdef Q_OS_WIN
@@ -167,7 +167,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
             stop:0 #4b43c4, stop:1 #7431ce); color: #ffffff;
             border: 1px solid #bd9aff; border-radius: 18px; padding: 12px 24px; }
         QPushButton#primary:hover { background: #7431ce; }
-        QPushButton#primary:disabled { background: #40334f; color: #867698; }
+        QPushButton#primary:disabled { background: #40334f; color: #b7a3ff; }
         QLineEdit, QComboBox { background: #1b1929; border: 1px solid #41384e;
             border-radius: 9px; padding: 11px; selection-background-color: #7553b8; }
         QListWidget { background: #171523; border: 1px solid #332c43;
@@ -181,8 +181,8 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     applyCloudAppearance();
 
     const auto root = new QVBoxLayout(this);
-    root->setContentsMargins(30, 26, 30, 24);
-    root->setSpacing(18);
+    root->setContentsMargins(30, 22, 30, 20);
+    root->setSpacing(11);
     const auto header = new QHBoxLayout;
     const auto identity = new QVBoxLayout;
     identity->addWidget(Label(QStringLiteral("AriVPN"), "brand"));
@@ -204,6 +204,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
 
     const auto card = new QFrame;
     card->setObjectName(QStringLiteral("card"));
+    card->setMinimumHeight(154);
     const auto cardLayout = new QHBoxLayout(card);
     cardLayout->setContentsMargins(20, 10, 20, 10);
     const auto orbit = new OrbitArt;
@@ -219,6 +220,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     cardLayout->addLayout(state, 1);
     _connect = new QPushButton(QStringLiteral("Подключить"));
     _connect->setObjectName(QStringLiteral("primary"));
+    _connect->setMinimumHeight(42);
     state->addWidget(_connect, 0, Qt::AlignLeft);
     connect(&_engine, &Engine::changed, orbit, [this, orbit] {
         orbit->setVerified(_engine.state() == Engine::State::Ready);
@@ -311,7 +313,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     usageFilters->addWidget(_usage, 1);
     root->addLayout(usageFilters);
     _servers = new QListWidget;
-    _servers->setMinimumHeight(140);
+    _servers->setMinimumHeight(116);
     _emptyServers = Label(QStringLiteral("Добавьте подписку, чтобы выбрать сервер"), "muted");
     _emptyServers->setAlignment(Qt::AlignCenter);
     _emptyServers->setStyleSheet(QStringLiteral("background: transparent;"));
