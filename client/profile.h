@@ -2,7 +2,9 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <functional>
 #include <optional>
@@ -10,6 +12,8 @@
 class QNetworkAccessManager;
 
 namespace AriVpnClient {
+
+inline constexpr auto OrbitAccept = "application/vnd.arivpn.orbit+json, application/json";
 
 struct Profile {
     QString id;
@@ -22,6 +26,9 @@ struct Profile {
     QString serverName;
     QString publicKey;
     QString shortId;
+    QMap<QString, QStringList> checks;
+    qint64 checksUntil = 0;
+    bool matchesChecks(const QString &network, const QString &scenario, qint64 now) const;
     bool operator==(const Profile &) const = default;
 };
 

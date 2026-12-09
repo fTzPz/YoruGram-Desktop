@@ -55,6 +55,30 @@ bool Keys(const QJsonObject &object, const QSet<QString> &expected) {
     return QSet<QString>(list.begin(), list.end()) == expected;
 }
 
+bool ReadChecks(Profile &profile, const QJsonValue &value, const QJsonValue &expiry) {
+    static const auto networks = QSet<QString>{"wifi", "t2_mobile", "mts_mobile", "beeline_mobile",
+        "megafon_mobile", "yota_mobile", "other_mobile"};
+    static const auto scenarios = QSet<QString>{"access", "youtube", "messengers", "fast", "gaming"};
+    if (!value.isObject() || !expiry.isDouble()) return false;
+    const auto deadline = expiry.toDouble();
+    const auto checks = value.toObject();
+    if (deadline < 0 || deadline > 253402300799.0 || std::floor(deadline) != deadline
+        || (checks.isEmpty() != (deadline == 0))) return false;
+    for (auto iter = checks.constBegin(); iter != checks.constEnd(); ++iter) {
+        if (!networks.contains(iter.key()) || !iter.value().isArray()) return false;
+        const auto entries = iter.value().toArray();
+        if (entries.isEmpty() || entries.size() > scenarios.size()) return false;
+        auto &selected = profile.checks[iter.key()];
+        for (const auto &entry : entries) {
+            const auto key = entry.toString();
+            if (!scenarios.contains(key) || selected.contains(key)) return false;
+            selected.append(key);
+        }
+    }
+    profile.checksUntil = qint64(deadline);
+    return true;
+}
+
 bool NoDuplicateKeys(const QByteArray &data) {
     struct Frame { bool object = false; bool wantsKey = false; QSet<QString> keys; };
     auto stack = QList<Frame>();
@@ -149,9 +173,10 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
     const auto document = QJsonDocument::fromJson(trimmed);
     if (!document.isObject()) return {};
     const auto root = document.object();
+    const auto orbit = root.value("version").toDouble() == 2;
     if (!Keys(root, {QStringLiteral("version"), QStringLiteral("title"),
         QStringLiteral("expires_at"), QStringLiteral("servers")})
-        || !root.value("version").isDouble() || root.value("version").toDouble() != 1
+        || !root.value("version").isDouble() || (!orbit && root.value("version").toDouble() != 1)
         || !CleanText(root.value("title").toString(), 80)
         || !root.value("expires_at").isDouble() || !root.value("servers").isArray()) return {};
     const auto expires = root.value("expires_at").toDouble();
@@ -164,7 +189,9 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
     static const auto countryPattern = QRegularExpression(QStringLiteral("\\A[A-Z]{2}\\z"));
     for (const auto &entry : servers) {
         if (!entry.isObject()) return {};
-        const auto node = entry.toObject();
+        auto node = entry.toObject();
+        const auto checks = orbit ? node.take(QStringLiteral("checks")) : QJsonValue();
+        const auto checksUntil = orbit ? node.take(QStringLiteral("checks_until")) : QJsonValue();
         if ((!native && !Keys(node, {QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("country"),
             QStringLiteral("tier"), QStringLiteral("transport"), QStringLiteral("uri")}))
             || node.value("transport").toString() != u"vless_reality"
@@ -175,6 +202,7 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
             || (node.value("tier").toString() != u"FREE" && node.value("tier").toString() != u"PREMIUM")) return {};
         auto profile = native ? ParseNativeNode(node) : ParseVless(node.value("uri").toString());
         if (!profile) return {};
+        if (orbit && !ReadChecks(*profile, checks, checksUntil)) return {};
         profile->id = node.value("id").toString();
         profile->name = node.value("name").toString();
         profile->country = node.value("country").toString();
@@ -185,6 +213,17 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
     return result;
 }
 
+}
+
+bool Profile::matchesChecks(const QString &network, const QString &scenario, qint64 now) const {
+    if (network.isEmpty() && scenario.isEmpty()) return true;
+    if (now >= checksUntil) return false;
+    if (!network.isEmpty()) {
+        const auto iter = checks.constFind(network);
+        return iter != checks.cend() && (scenario.isEmpty() || iter.value().contains(scenario));
+    }
+    for (const auto &entries : checks) if (entries.contains(scenario)) return true;
+    return false;
 }
 
 std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now) {
@@ -206,7 +245,8 @@ QUrl SubscriptionUrl(const QString &input, const QString &origin) {
         || url.port() != base.port() || !url.userInfo().isEmpty() || url.hasFragment()
         || !pathPattern.match(url.path(QUrl::FullyEncoded)).hasMatch()) return {};
     const auto query = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
-    if (!query.isEmpty() && query != QList<QPair<QString, QString>>{{QStringLiteral("format"), QStringLiteral("arigram")}}) return {};
+    if (!query.isEmpty() && (query.size() != 1 || query[0].first != u"format"
+        || (query[0].second != u"arigram" && query[0].second != u"vless"))) return {};
     auto result = url;
     result.setQuery(QStringLiteral("format=arigram"));
     return result;
@@ -215,7 +255,7 @@ QUrl SubscriptionUrl(const QString &input, const QString &origin) {
 void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
         std::function<void(std::optional<ImportedSubscription>, QString)> done) {
     auto request = QNetworkRequest(url);
-    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("Accept", OrbitAccept);
     request.setRawHeader("Cache-Control", "no-store");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);

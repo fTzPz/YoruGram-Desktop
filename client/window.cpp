@@ -253,7 +253,7 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     _url = new QLineEdit;
     _url->setEchoMode(QLineEdit::Password);
     _url->setMaxLength(4096);
-    _url->setPlaceholderText(QStringLiteral("Секретная HTTPS-ссылка AriVPN"));
+    _url->setPlaceholderText(QStringLiteral("Вставьте HTTPS-ссылку подписки"));
     _url->setInputMethodHints(Qt::ImhUrlCharactersOnly | Qt::ImhNoPredictiveText | Qt::ImhSensitiveData);
     _fetch = new QPushButton(QStringLiteral("Добавить"));
     _paste = new QPushButton(QStringLiteral("Из буфера"));
@@ -293,6 +293,23 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     filters->addWidget(_refresh);
     filters->addWidget(_forget);
     root->addLayout(filters);
+    const auto usageFilters = new QHBoxLayout;
+    _accessNetwork = new QComboBox;
+    _accessNetwork->setAccessibleName(QStringLiteral("Сеть для проверки"));
+    const QList<QPair<QString, QString>> networks = {
+        {"Все сети", ""}, {"Wi-Fi", "wifi"}, {"t2", "t2_mobile"}, {"МТС", "mts_mobile"},
+        {"Билайн", "beeline_mobile"}, {"МегаФон", "megafon_mobile"}, {"Yota", "yota_mobile"},
+        {"Другая мобильная", "other_mobile"}};
+    for (const auto &entry : networks) _accessNetwork->addItem(entry.first, entry.second);
+    _usage = new QComboBox;
+    _usage->setAccessibleName(QStringLiteral("Сценарий"));
+    const QList<QPair<QString, QString>> scenarios = {
+        {"Все сценарии", ""}, {"YouTube", "youtube"}, {"Мессенджеры", "messengers"},
+        {"Быстрые", "fast"}, {"Игры", "gaming"}};
+    for (const auto &entry : scenarios) _usage->addItem(entry.first, entry.second);
+    usageFilters->addWidget(_accessNetwork, 1);
+    usageFilters->addWidget(_usage, 1);
+    root->addLayout(usageFilters);
     _servers = new QListWidget;
     _servers->setMinimumHeight(140);
     _emptyServers = Label(QStringLiteral("Добавьте подписку, чтобы выбрать сервер"), "muted");
@@ -361,6 +378,8 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     });
     connect(_search, &QLineEdit::textChanged, this, [this] { rebuildServers(); });
     connect(_country, &QComboBox::currentIndexChanged, this, [this] { rebuildServers(); });
+    connect(_accessNetwork, &QComboBox::currentIndexChanged, this, &Window::rebuildServers);
+    connect(_usage, &QComboBox::currentIndexChanged, this, &Window::rebuildServers);
     connect(_servers, &QListWidget::currentRowChanged, this, [this] { renderState(); });
     connect(&_engine, &Engine::changed, this, &Window::renderState);
     connect(_core, &QPushButton::clicked, this, [this] {
@@ -617,12 +636,16 @@ void Window::rebuildServers() {
     _emptyServers->setVisible(true);
     const auto subscription = activeSubscription();
     _emptyServers->setText(subscription
-        ? QStringLiteral("Нет серверов по выбранному фильтру")
+        ? QStringLiteral("Нет серверов по выбранному фильтру и свежим проверкам")
         : QStringLiteral("Добавьте подписку, чтобы выбрать сервер"));
     if (!subscription) return;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    const auto network = _accessNetwork->currentData().toString();
+    const auto scenario = _usage->currentData().toString();
     for (auto i = 0; i < subscription->profiles.size(); ++i) {
         const auto &profile = subscription->profiles[i];
-        if (!profile.name.contains(_search->text(), Qt::CaseInsensitive)
+        if (!profile.matchesChecks(network, scenario, now)
+            || !profile.name.contains(_search->text(), Qt::CaseInsensitive)
             || (!_country->currentData().toString().isEmpty()
                 && _country->currentData().toString() != profile.country)) continue;
         const auto country = profile.country.isEmpty() ? QStringLiteral("Личный") : profile.country;
@@ -672,6 +695,7 @@ void Window::renderState() {
     }
 #endif
     _search->setEnabled(available); _country->setEnabled(available);
+    _accessNetwork->setEnabled(available); _usage->setEnabled(available);
     _connect->setText(active ? QStringLiteral("Отключить") : QStringLiteral("Подключить"));
     _connect->setEnabled(!_loading && state != Engine::State::Stopping
         && (active || (activeSubscription() && _servers->currentItem())));

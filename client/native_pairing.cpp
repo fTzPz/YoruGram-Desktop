@@ -393,7 +393,7 @@ void NativePairing::request(Operation operation, const QByteArray &body,
     case Operation::Revoke: url.setPath(QStringLiteral("/v1/vpn/native/subscription")); break;
     }
     auto request = QNetworkRequest(url);
-    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("Accept", operation == Operation::Subscribe ? OrbitAccept : "application/json");
     request.setRawHeader("Cache-Control", "no-store");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);

@@ -75,6 +75,8 @@ private:
     QLineEdit *_search = nullptr;
     QLineEdit *_url = nullptr;
     QComboBox *_country = nullptr;
+    QComboBox *_accessNetwork = nullptr;
+    QComboBox *_usage = nullptr;
 #ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
     QComboBox *_mode = nullptr;
     QLineEdit *_prefixes = nullptr;
