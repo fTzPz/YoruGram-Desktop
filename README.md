@@ -51,3 +51,8 @@ GitHub Actions проверяет патч на pull request. Чтобы про�
 Скрипт подготовки исходников применяет [патч кабинета](patches/account-tools.patch) после основного патча AriGram.
 
 В релизной сборке GitHub Actions адрес кабинета передаётся через переменную `ARIGRAM_SERVICE_ORIGIN` в окружении `native-build`. Перед запуском компилятора Actions проверяет наличие параметров зарегистрированного приложения Telegram.
+
+
+## AriGuard shared threat vectors
+
+The opt-in local message inspection is built from patches/message-guard.patch and patches/local-safety.patch. The regression executable consumes the same docs/ARISHIELD_TEST_VECTORS.tsv fixture as Android and Backend. CTest must report ariguard_message_test passing before the Windows AriGuard parity gate is accepted. This remains a heuristic, not antivirus or proof of safety.

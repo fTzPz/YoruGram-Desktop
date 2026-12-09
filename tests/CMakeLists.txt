@@ -18,3 +18,13 @@ target_link_libraries(arimoderation_test PRIVATE Qt6::Core)
 
 enable_testing()
 add_test(NAME arimoderation_test COMMAND arimoderation_test)
+
+add_executable(ariguard_message_test
+    ariguard_message_test.cpp
+    "${client_sources}/settings/sections/ariguard_message.cpp"
+)
+target_compile_features(ariguard_message_test PRIVATE cxx_std_20)
+target_compile_options(ariguard_message_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_include_directories(ariguard_message_test PRIVATE "${client_sources}")
+target_link_libraries(ariguard_message_test PRIVATE Qt6::Core)
+add_test(NAME ariguard_message_test COMMAND ariguard_message_test "${CMAKE_CURRENT_SOURCE_DIR}/../docs/ARISHIELD_TEST_VECTORS.tsv")
