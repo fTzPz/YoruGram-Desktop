@@ -34,7 +34,7 @@ index 610b107..5a8ae17 100644
 +	static const auto credentials = Request(
  		uR"((?:send|share|enter|provide|tell me|paste|forward|read out|пришли\p{L}*|пришлите|отправ\p{L}*|введ\p{L}*|сообщ\p{L}*|назови\p{L}*)\s+)"_s
 -		uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s
--		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
+-		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|discord\s+token|токен\s+(?:сессии|discord)))"_s);
 +		+ requestFillers
 +		+ uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*)|подтверждения|входа|авторизации)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии)"
 +		uR"(|cvv2?|cvc2?|card(?:['’]s)?\s+security\s+code|код\s+безопасности\s+карты))"_s);
