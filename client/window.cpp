@@ -26,14 +26,95 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QNetworkProxy>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QVBoxLayout>
+#include <QtMath>
 
 namespace AriVpnClient {
 namespace {
+class OrbitArt final : public QWidget {
+public:
+    OrbitArt() {
+        setObjectName(QStringLiteral("orbitArt"));
+        setFixedSize(174, 134);
+    }
+
+    void setVerified(bool verified) {
+        if (_verified == verified) return;
+        _verified = verified;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(width() / 200.0, height() / 154.0);
+        const auto accent = QColor(_verified ? "#54f1d7" : "#b196ff");
+        QRadialGradient halo(100, 72, 78);
+        halo.setColorAt(0, QColor(88, 59, 200, 190));
+        halo.setColorAt(0.58, QColor(38, 89, 169, 80));
+        halo.setColorAt(1, Qt::transparent);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(halo);
+        painter.drawEllipse(QPointF(100, 72), 78, 78);
+        for (auto y = -5; y <= 5; ++y) {
+            const auto radius = qSqrt(1.0 - (y * y) / 42.0) * 65.0;
+            for (auto x = -7; x <= 7; ++x) {
+                painter.setBrush(QColor(121, 221, 255, (x + y) % 3 == 0 ? 138 : 65));
+                painter.drawEllipse(QPointF(100 + (x / 8.0) * radius, 68 + y * 10), 0.9, 0.9);
+            }
+        }
+        QPainterPath shield;
+        shield.moveTo(100, 23);
+        shield.quadTo(125, 38, 145, 39);
+        shield.quadTo(147, 98, 100, 130);
+        shield.quadTo(53, 98, 55, 39);
+        shield.quadTo(75, 38, 100, 23);
+        shield.closeSubpath();
+        QLinearGradient glass(55, 23, 145, 130);
+        glass.setColorAt(0, QColor("#5e3a9d"));
+        glass.setColorAt(1, QColor("#12152e"));
+        painter.setBrush(glass);
+        painter.setPen(QPen(QColor(136, 87, 250, 96), 7));
+        painter.drawPath(shield);
+        painter.setPen(QPen(QColor("#cbb5ff"), 1.8));
+        painter.drawPath(shield);
+        painter.save();
+        painter.translate(100, 92);
+        painter.rotate(-15);
+        painter.setPen(QPen(QColor(108, 207, 255, 72), 5));
+        painter.drawArc(QRectF(-88, -24, 176, 48), 25 * 16, -220 * 16);
+        painter.setPen(QPen(accent, 1.7));
+        painter.drawArc(QRectF(-88, -24, 176, 48), 25 * 16, -220 * 16);
+        painter.restore();
+        QPainterPath mark;
+        mark.moveTo(78, 93);
+        mark.lineTo(98, 57);
+        mark.quadTo(100, 53, 103, 58);
+        mark.lineTo(125, 93);
+        mark.quadTo(102, 80, 78, 93);
+        mark.closeSubpath();
+        mark.moveTo(92, 82);
+        mark.lineTo(101, 69);
+        mark.lineTo(110, 82);
+        mark.quadTo(101, 78, 92, 82);
+        mark.closeSubpath();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#e6d9ff"));
+        painter.drawPath(mark);
+    }
+
+private:
+    bool _verified = false;
+};
+
 QLabel *Label(const QString &text, const char *name = "") {
     const auto result = new QLabel(text);
     result->setObjectName(QString::fromLatin1(name));
@@ -66,20 +147,26 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     _corePath = QCoreApplication::applicationDirPath() + QStringLiteral("/core/xray");
 #endif
     _baseStyle = QStringLiteral(R"(
-        QWidget { background: #10101b; color: #eeedf8; font-size: 14px; }
+        QWidget { background: #100d17; color: #eeedf8; font-size: 14px; }
         QLabel#brand { font-size: 32px; font-weight: 700; }
         QLabel#eyebrow { color: #b7a3ff; font-size: 12px; font-weight: 600; }
         QLabel#muted { color: #a4a1b9; font-size: 13px; }
         QLabel#status { font-size: 24px; font-weight: 600; }
         QLabel#metric { color: #bca7ff; font-size: 18px; font-weight: 600; }
-        QFrame#card { background: #1a182b; border: 1px solid #343044; border-radius: 20px; }
+        QFrame#card { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+            stop:0 #261942, stop:0.65 #1a182b, stop:1 #183046);
+            border: 1px solid #72569d; border-radius: 24px; }
         QFrame#card QLabel { background: transparent; }
+        QWidget#orbitArt { background: transparent; }
+        QLabel#orbitVerified { background: transparent; color: #60f4d2; font-size: 24px; font-weight: 600; }
         QPushButton { background: #29243b; border: 1px solid #4a405e;
             border-radius: 10px; padding: 11px 15px; font-weight: 600; }
         QPushButton:hover { background: #38304e; }
         QPushButton:disabled { color: #6a6479; border-color: #302a3d; }
-        QPushButton#primary { background: #9c79f7; color: #181022; border: none; padding: 17px 24px; }
-        QPushButton#primary:hover { background: #b294ff; }
+        QPushButton#primary { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+            stop:0 #4b43c4, stop:1 #7431ce); color: #ffffff;
+            border: 1px solid #bd9aff; border-radius: 18px; padding: 12px 24px; }
+        QPushButton#primary:hover { background: #7431ce; }
         QPushButton#primary:disabled { background: #40334f; color: #867698; }
         QLineEdit, QComboBox { background: #1b1929; border: 1px solid #41384e;
             border-radius: 9px; padding: 11px; selection-background-color: #7553b8; }
@@ -98,7 +185,6 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     root->setSpacing(18);
     const auto header = new QHBoxLayout;
     const auto identity = new QVBoxLayout;
-    identity->addWidget(Label(QStringLiteral("ARIGRAM / CONNECTION"), "eyebrow"));
     identity->addWidget(Label(QStringLiteral("AriVPN"), "brand"));
     header->addLayout(identity);
     header->addStretch();
@@ -119,10 +205,11 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     const auto card = new QFrame;
     card->setObjectName(QStringLiteral("card"));
     const auto cardLayout = new QHBoxLayout(card);
-    cardLayout->setContentsMargins(24, 24, 24, 24);
+    cardLayout->setContentsMargins(20, 10, 20, 10);
+    const auto orbit = new OrbitArt;
+    cardLayout->addWidget(orbit);
     const auto state = new QVBoxLayout;
     state->setSpacing(10);
-    state->addWidget(Label(QStringLiteral("ЛОКАЛЬНЫЙ ПРОКСИ · VLESS / REALITY"), "eyebrow"));
     _status = Label(QStringLiteral("Готов к настройке"), "status");
     state->addWidget(_status);
     _detail = Label(QStringLiteral("Добавьте свою подписку и выберите сервер."), "muted");
@@ -132,7 +219,10 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     cardLayout->addLayout(state, 1);
     _connect = new QPushButton(QStringLiteral("Подключить"));
     _connect->setObjectName(QStringLiteral("primary"));
-    cardLayout->addWidget(_connect);
+    state->addWidget(_connect, 0, Qt::AlignLeft);
+    connect(&_engine, &Engine::changed, orbit, [this, orbit] {
+        orbit->setVerified(_engine.state() == Engine::State::Ready);
+    });
     root->addWidget(card);
 
     _notice = Label(QStringLiteral("Режим для приложений с SOCKS5. Общесистемный VPN и блокировка утечек пока не включены."), "muted");
@@ -381,14 +471,15 @@ void Window::applyCloudAppearance() {
     if (_cloud) theme = _cloud->theme();
 #endif
     const auto light = theme == u"light" || (theme == u"system" && qApp->palette().color(QPalette::Window).lightness() >= 128);
-    const auto key = theme + (light ? u"/light" : u"/dark");
+    const auto key = theme + (light ? QStringLiteral("/light") : QStringLiteral("/dark"));
     if (_cloudThemeKey == key || _baseStyle.isEmpty()) return;
     _cloudThemeKey = key;
     auto style = _baseStyle;
     if (light) {
         const auto colors = QList<QPair<QString, QString>>{
-            {"#10101b", "#f4f2fa"}, {"#eeedf8", "#251d38"}, {"#b7a3ff", "#7150c8"},
+            {"#100d17", "#f4f2fa"}, {"#eeedf8", "#251d38"}, {"#b7a3ff", "#7150c8"},
             {"#a4a1b9", "#716a80"}, {"#bca7ff", "#7150c8"}, {"#1a182b", "#ffffff"},
+            {"#261942", "#ede0ff"}, {"#183046", "#e7f2ff"}, {"#60f4d2", "#126856"},
             {"#343044", "#ddd5ea"}, {"#29243b", "#eee8f8"}, {"#4a405e", "#d6cae8"},
             {"#38304e", "#e0d4f4"}, {"#6a6479", "#9a93a6"}, {"#302a3d", "#ddd5ea"},
             {"#40334f", "#e0d7ed"}, {"#867698", "#b1a2c6"}, {"#1b1929", "#ffffff"},
@@ -397,7 +488,7 @@ void Window::applyCloudAppearance() {
             {"#29203d", "#f1eafa"}, {"#534264", "#c5b7d9"}};
         for (const auto &color : colors) style.replace(color.first, color.second);
     } else if (theme == u"amoled") {
-        style.replace("#10101b", "#000000").replace("#1a182b", "#101014")
+        style.replace("#100d17", "#000000").replace("#1a182b", "#101014")
             .replace("#171523", "#09090c").replace("#1b1929", "#101014");
     }
     setStyleSheet(style);
@@ -590,6 +681,12 @@ void Window::renderState() {
         : state == Engine::State::Stopping ? QStringLiteral("Отключение…")
         : state == Engine::State::Failed ? QStringLiteral("Нужно проверить подключение")
         : QStringLiteral("Отключено"));
+    const auto statusStyle = state == Engine::State::Ready ? QStringLiteral("orbitVerified") : QStringLiteral("status");
+    if (_status->objectName() != statusStyle) {
+        _status->setObjectName(statusStyle);
+        _status->style()->unpolish(_status);
+        _status->style()->polish(_status);
+    }
     if (_tray) {
         _tray->setToolTip(QStringLiteral("AriVPN · ") + _status->text());
         _trayConnection->setText(_connect->text());
