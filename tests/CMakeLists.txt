@@ -31,7 +31,6 @@ add_test(NAME ariguard_message_test COMMAND ariguard_message_test "${CMAKE_CURRE
 
 add_executable(arishield_status_test
     arishield_status_test.cpp
-    "${client_sources}/settings/sections/arishield_status.cpp"
 )
 target_compile_features(arishield_status_test PRIVATE cxx_std_20)
 target_compile_options(arishield_status_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)

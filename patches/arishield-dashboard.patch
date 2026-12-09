@@ -1,63 +1,42 @@
-diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
---- a/Telegram/CMakeLists.txt
-+++ b/Telegram/CMakeLists.txt
-@@ -2088,2 +2088,4 @@
-     settings/sections/arimoderation.cpp
-     settings/sections/arimoderation.h
-+    settings/sections/arishield_status.cpp
-+    settings/sections/arishield_status.h
-
 diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
 --- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
 +++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
-@@ -47,2 +47,3 @@
+@@ -45,5 +45,6 @@
+ #include "settings/cloud_password/settings_cloud_password_input.h"
+ #include "settings/sections/ariguard_message.h"
  #include "settings/sections/arimoderation.h"
 +#include "settings/sections/arishield_status.h"
  #include "settings/sections/settings_advanced.h"
-@@ -964,5 +964,10 @@
- 		builder.addButton({
- 			.id = u"arigram-moderation"_q,
- 			.title = rpl::single(u"AriModeration"_q),
- 			.onClick = [=] { controller->show(Box(AriModerationBox, russian)); },
- 		});
+ #include "settings/sections/settings_business.h"
+@@ -959,9 +959,14 @@
+ 			controller->show(Ui::MakeInformBox(AriGuard::DescribeMessage(text, russian)));
+ 		},
+ 	});
+ 	builder.addButton({
+ 		.id = u"arigram-moderation"_q,
+ 		.title = rpl::single(u"AriModeration"_q),
+ 		.onClick = [=] { controller->show(Box(AriModerationBox, russian)); },
+ 	});
 +		builder.addButton({
 +			.id = u"arigram-shield"_q,
 +			.title = rpl::single(u"AriShield Security"_q),
 +			.onClick = [=] { controller->show(Ui::MakeInformBox(AriShield::DescribeDashboard(russian))); },
 +		});
-
+ #ifdef Q_OS_WIN
 diff --git a/Telegram/SourceFiles/settings/sections/arishield_status.h b/Telegram/SourceFiles/settings/sections/arishield_status.h
 new file mode 100644
 --- /dev/null
 +++ b/Telegram/SourceFiles/settings/sections/arishield_status.h
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,50 @@
 +#pragma once
 +
 +#include <QtCore/QString>
-+
-+namespace AriShield {
-+
-+[[nodiscard]] QString DescribeDashboard(bool russian);
-+
-+} // namespace AriShield
-
-diff --git a/Telegram/SourceFiles/settings/sections/arishield_status.cpp b/Telegram/SourceFiles/settings/sections/arishield_status.cpp
-new file mode 100644
---- /dev/null
-+++ b/Telegram/SourceFiles/settings/sections/arishield_status.cpp
-@@ -0,0 +1,53 @@
-+#include "settings/sections/arishield_status.h"
-+
 +#include <QtCore/QStringList>
 +
 +namespace AriShield {
-+namespace {
 +
-+using namespace Qt::StringLiterals;
-+
-+} // namespace
-+
-+QString DescribeDashboard(bool russian) {
++[[nodiscard]] inline QString DescribeDashboard(bool russian) {
++    using namespace Qt::StringLiterals;
 +    if (russian) {
 +        return QStringList{
 +            u"Защита AriShield"_s,
