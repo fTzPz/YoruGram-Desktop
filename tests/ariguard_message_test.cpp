@@ -1,6 +1,9 @@
 #include "settings/sections/ariguard_message.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QList>
+#include <QtCore/QPair>
+#include <QtCore/QStringList>
 #include <QtCore/QSet>
 #include <QtCore/QTextStream>
 
