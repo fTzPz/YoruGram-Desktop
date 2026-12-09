@@ -1,0 +1,101 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -2087,2 +2087,4 @@
+     settings/sections/arimoderation.cpp
+     settings/sections/arimoderation.h
++    settings/sections/arishield_status.cpp
++    settings/sections/arishield_status.h
+
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -47,6 +47,7 @@
+ #include "settings/sections/arimoderation.h"
++#include "settings/sections/arishield_status.h"
+ #include "settings/sections/settings_advanced.h"
+@@ -959,6 +960,11 @@
+ 		builder.addButton({
+ 			.id = u"arigram-moderation"_q,
+ 			.title = rpl::single(u"AriModeration"_q),
+ 			.onClick = [=] { controller->show(Box(AriModerationBox, russian)); },
+ 		});
++		builder.addButton({
++			.id = u"arigram-shield"_q,
++			.title = rpl::single(u"AriShield Security"_q),
++			.onClick = [=] { controller->show(Ui::MakeInformBox(AriShield::DescribeDashboard(russian))); },
++		});
+
+diff --git a/Telegram/SourceFiles/settings/sections/arishield_status.h b/Telegram/SourceFiles/settings/sections/arishield_status.h
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arishield_status.h
+@@ -0,0 +1,9 @@
++#pragma once
++
++#include <QtCore/QString>
++
++namespace AriShield {
++
++[[nodiscard]] QString DescribeDashboard(bool russian);
++
++} // namespace AriShield
+
+diff --git a/Telegram/SourceFiles/settings/sections/arishield_status.cpp b/Telegram/SourceFiles/settings/sections/arishield_status.cpp
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arishield_status.cpp
+@@ -0,0 +1,53 @@
++#include "settings/sections/arishield_status.h"
++
++#include <QtCore/QStringList>
++
++namespace AriShield {
++namespace {
++
++using namespace Qt::StringLiterals;
++
++} // namespace
++
++QString DescribeDashboard(bool russian) {
++    if (russian) {
++        return QStringList{
++            u"Защита AriShield"_s,
++            u"Состояние конкретных проверок. Отсутствие предупреждения не доказывает безопасность."_s,
++            u"● АКТИВНО — Анализ сообщений"_s,
++            u"Локальные эвристики по желанию пользователя выявляют запросы секретных данных, подозрительные розыгрыши и платежи, QR-приманки и просьбы об удалённом доступе. Это не антивирус."_s,
++            u"● АКТИВНО — Проверка структуры ссылок"_s,
++            u"Локальная проверка выявляет HTTP, IP-адреса, IDN, сокращатели и необычные порты. Репутация доменов в реальном времени пока не проверяется."_s,
++            u"◐ ЧАСТИЧНО — Сессии аккаунта"_s,
++            u"Backend управляет только сессиями кабинета AriGram. Сессии Telegram проверяются в официальном разделе «Устройства»."_s,
++            u"○ ЗАПЛАНИРОВАНО — QR-декодирование"_s,
++            u"Проверка содержимого QR-изображений и адресов перехода ещё не реализована."_s,
++            u"○ ЗАПЛАНИРОВАНО — OCR изображений"_s,
++            u"Локальное распознавание текста на скриншотах мошеннических сообщений ещё не реализовано."_s,
++            u"○ ЗАПЛАНИРОВАНО — Проверка APK/EXE и архивов"_s,
++            u"Проверка метаданных файлов и интеграция со сканером ОС ещё не реализованы."_s,
++            u"○ ЗАПЛАНИРОВАНО — WAF и DDoS-защита"_s,
++            u"Защита сетевого периметра должна обеспечиваться инфраструктурным провайдером и отдельным мониторингом."_s,
++        }.join(u'\n');
++    }
++    return QStringList{
++        u"AriShield Security"_s,
++        u"Status applies to each specific check. No warning does not prove that content is safe."_s,
++        u"● ACTIVE — Message analysis"_s,
++        u"Opt-in local heuristics detect credential requests, suspicious giveaways and payment pressure, QR lures and remote-access requests. This is not antivirus."_s,
++        u"● ACTIVE — Link structure inspection"_s,
++        u"Local checks identify HTTP, IP literals, IDN, URL shorteners and unusual ports. Live domain reputation is not checked yet."_s,
++        u"◐ PARTIAL — Account sessions"_s,
++        u"Backend controls AriGram cabinet sessions only. Telegram sessions are reviewed in Telegram's native Devices screen."_s,
++        u"○ PLANNED — QR decoding"_s,
++        u"QR image decoding and destination inspection are not implemented yet."_s,
++        u"○ PLANNED — Image OCR"_s,
++        u"Local OCR for scam screenshots is not implemented yet."_s,
++        u"○ PLANNED — APK/EXE and archive inspection"_s,
++        u"File metadata inspection and operating-system scanner integration are not implemented yet."_s,
++        u"○ PLANNED — WAF and DDoS protection"_s,
++        u"Network-edge protection must be provided by the infrastructure provider and separate monitoring."_s,
++    }.join(u'\n');
++}
++
++} // namespace AriShield
