@@ -4,6 +4,8 @@
 
 #include <iostream>
 
+using namespace Qt::StringLiterals;
+
 int main() {
     const auto english = AriShield::DescribeDashboard(false);
     const auto russian = AriShield::DescribeDashboard(true);
