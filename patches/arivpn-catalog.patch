@@ -1,10 +1,11 @@
 diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
 --- a/Telegram/CMakeLists.txt
 +++ b/Telegram/CMakeLists.txt
-@@ -2087,6 +2087,8 @@
+@@ -2087,7 +2087,9 @@
      settings/sections/ariguard_message.h
      settings/sections/arimoderation.cpp
      settings/sections/arimoderation.h
+     settings/sections/arishield_status.h
 +    settings/sections/arivpn_catalog.cpp
 +    settings/sections/arivpn_catalog.h
      settings/settings_recent_searches.cpp
@@ -178,10 +179,11 @@ new file mode 100644
 diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
 --- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
 +++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
-@@ -47,6 +47,7 @@
+@@ -47,7 +47,8 @@
  #include "settings/cloud_password/settings_cloud_password_input.h"
  #include "settings/sections/ariguard_message.h"
  #include "settings/sections/arimoderation.h"
+ #include "settings/sections/arishield_status.h"
 +#include "settings/sections/arivpn_catalog.h"
  #include "settings/sections/settings_advanced.h"
  #include "settings/sections/settings_business.h"
