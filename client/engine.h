@@ -8,6 +8,10 @@
 #include <QSslConfiguration>
 #include <QTcpSocket>
 #include <QTimer>
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+#include "service_client.h"
+#include <memory>
+#endif
 
 namespace AriVpnClient {
 
@@ -18,8 +22,13 @@ public:
     explicit Engine(QObject *parent = nullptr);
     ~Engine() override;
     void start(const Profile &profile, qint64 expiresAt, const QString &corePath,
-        const QUrl &probeUrl, const QSslConfiguration &tls = QSslConfiguration::defaultConfiguration());
+        const QUrl &probeUrl, const QSslConfiguration &tls = QSslConfiguration::defaultConfiguration(),
+        bool systemTunnel = false, const QStringList &prefixes = {QStringLiteral("0.0.0.0/0"), QStringLiteral("::/0")}, bool autoReconnect = false);
     void stop();
+    void observeSystem();
+    bool systemMode() const { return _systemMode; }
+    bool requiresDisconnect() const;
+
     State state() const { return _state; }
     QString message() const { return _message; }
     quint16 port() const { return _port; }
@@ -58,6 +67,10 @@ private:
     quint64 _generation = 0;
     State _state = State::Idle;
     void *_job = nullptr;
+    bool _systemMode = false;
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    std::unique_ptr<ServiceClient> _service;
+#endif
 };
 
 }

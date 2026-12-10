@@ -22,6 +22,22 @@
 namespace AriVpnClient {
 
 Engine::Engine(QObject *parent) : QObject(parent) {
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    _service = std::make_unique<ServiceClient>();
+    connect(_service.get(), &ServiceClient::changed, this, [this] {
+        if (!_systemMode && !_service->requiresDisconnect()) return;
+        if (_process.state() != QProcess::NotRunning) {
+            _systemMode = false; stop(); _process.waitForFinished(1500);
+        }
+        _systemMode = _service->requiresDisconnect();
+        _latency = _service->latency();
+        using S = ServiceClient::State;
+        const auto state = _service->state();
+        setState(state == S::Idle ? State::Idle : state == S::Ready ? State::Ready
+            : state == S::Starting ? State::Starting : state == S::Verifying ? State::Verifying : state == S::Stopping ? State::Stopping : State::Failed,
+            _service->message());
+    });
+#endif
     _deadline.setSingleShot(true);
     _portTimer.setInterval(100);
     _health.setInterval(30000);
@@ -93,8 +109,18 @@ QByteArray Engine::ExpectedCoreHash() {
 }
 
 void Engine::start(const Profile &profile, qint64 expiresAt, const QString &corePath,
-        const QUrl &probeUrl, const QSslConfiguration &tls) {
-    if (_process.state() != QProcess::NotRunning) return;
+        const QUrl &probeUrl, const QSslConfiguration &tls, bool systemTunnel, const QStringList &prefixes, bool autoReconnect) {
+    if (_process.state() != QProcess::NotRunning || requiresDisconnect()) return;
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    if (systemTunnel) {
+        _systemMode = true;
+        _service->start(profile, expiresAt, prefixes, autoReconnect);
+        return;
+    }
+#else
+    Q_UNUSED(prefixes); Q_UNUSED(autoReconnect);
+    if (systemTunnel) { fail(QStringLiteral("Системный VPN недоступен в этой сборке.")); return; }
+#endif
     stop();
     const auto info = QFileInfo(corePath);
     auto file = QFile(info.absoluteFilePath());
@@ -227,7 +253,27 @@ void Engine::probe() {
     _deadline.start(8000);
 }
 
+void Engine::observeSystem() {
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    _service->observe();
+#endif
+}
+
+bool Engine::requiresDisconnect() const {
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    return _systemMode && _service->requiresDisconnect();
+#else
+    return false;
+#endif
+}
+
 void Engine::stop() {
+#ifdef ARIVPN_EXPERIMENTAL_SYSTEM_TUN
+    if (_systemMode) {
+        _service->disconnectTunnel();
+        return;
+    }
+#endif
     ++_generation;
     _deadline.stop();
     _portTimer.stop();
