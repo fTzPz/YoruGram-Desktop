@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+project(AriGramDesktopTests LANGUAGES CXX)
+
+find_package(Qt6 REQUIRED COMPONENTS Core)
+
+set(ARIGRAM_CLIENT_TREE "${CMAKE_CURRENT_SOURCE_DIR}/../upstream"
+    CACHE PATH "Patched Telegram Desktop source directory")
+set(client_sources "${ARIGRAM_CLIENT_TREE}/Telegram/SourceFiles")
+
+add_executable(arimoderation_test
+    arimoderation_test.cpp
+    "${client_sources}/settings/sections/arimoderation.cpp"
+)
+target_compile_features(arimoderation_test PRIVATE cxx_std_20)
+target_compile_options(arimoderation_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_include_directories(arimoderation_test PRIVATE "${client_sources}")
+target_link_libraries(arimoderation_test PRIVATE Qt6::Core)
+
+enable_testing()
+add_test(NAME arimoderation_test COMMAND arimoderation_test)
