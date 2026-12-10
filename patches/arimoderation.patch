@@ -1,27 +1,29 @@
 diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
 --- a/Telegram/CMakeLists.txt
 +++ b/Telegram/CMakeLists.txt
-@@ -2085,6 +2085,8 @@
+@@ -2085,6 +2085,9 @@
      settings/sections/settings_main.h
      settings/sections/ariguard_message.cpp
      settings/sections/ariguard_message.h
 +    settings/sections/arimoderation.cpp
 +    settings/sections/arimoderation.h
++    settings/sections/arishield_status.h
      settings/settings_recent_searches.cpp
      settings/settings_recent_searches.h
      settings/settings_search.cpp
 diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
 --- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
 +++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
-@@ -46,6 +46,7 @@
+@@ -46,6 +46,8 @@
  #include "menu/menu_checked_action.h"
  #include "settings/cloud_password/settings_cloud_password_input.h"
  #include "settings/sections/ariguard_message.h"
 +#include "settings/sections/arimoderation.h"
++#include "settings/sections/arishield_status.h"
  #include "settings/sections/settings_advanced.h"
  #include "settings/sections/settings_business.h"
  #include "settings/sections/settings_calls.h"
-@@ -74,7 +75,10 @@
+@@ -74,7 +76,10 @@
  #include "ui/widgets/menu/menu_add_action_callback.h"
  #include "ui/widgets/menu/menu_item_base.h"
  #include "ui/widgets/buttons.h"
@@ -32,7 +34,7 @@ diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram
  #include "ui/widgets/popup_menu.h"
  #include "ui/wrap/slide_wrap.h"
  #include "ui/basic_click_handlers.h"
-@@ -104,6 +108,84 @@
+@@ -104,6 +109,84 @@
  using namespace Builder;
  
  constexpr auto kSugValidatePhone = "VALIDATE_PHONE_NUMBER"_cs;
@@ -117,7 +119,7 @@ diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram
  
  class Cover final : public Ui::FixedHeightWidget {
  public:
-@@ -877,6 +959,11 @@
+@@ -877,6 +960,16 @@
  				controller->show(Ui::MakeInformBox(AriGuard::DescribeMessage(text, russian)));
  			},
  		});
@@ -125,6 +127,11 @@ diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram
 +			.id = u"arigram-moderation"_q,
 +			.title = rpl::single(u"AriModeration"_q),
 +			.onClick = [=] { controller->show(Box(AriModerationBox, russian)); },
++		});
++		builder.addButton({
++			.id = u"arigram-shield"_q,
++			.title = rpl::single(russian ? u"Защита AriShield"_q : u"AriShield Security"_q),
++			.onClick = [=] { controller->show(Ui::MakeInformBox(AriShield::DescribeDashboard(russian))); },
 +		});
  #ifdef Q_OS_WIN
  		builder.addButton({

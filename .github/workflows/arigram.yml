@@ -20,8 +20,164 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qt6-base-dev
           cmake -S tests -B "$RUNNER_TEMP/arigram-tests" -DARIGRAM_CLIENT_TREE="$GITHUB_WORKSPACE/upstream"
-          cmake --build "$RUNNER_TEMP/arigram-tests" --config Release --target ariguard_message_test --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/arigram-tests" --output-on-failure -R '^ariguard_message_test$'
+          cmake --build "$RUNNER_TEMP/arigram-tests" --config Release --target ariguard_message_test arishield_status_test --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/arigram-tests" --output-on-failure -R '^(ariguard_message_test|arishield_status_test)
+  check-native-config:
+    needs: verify-source
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/'))
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check credentials and service configuration
+        shell: bash
+        env:
+          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo '::notice::Building a local launch test using placeholder credentials.'
+            exit 0
+          fi
+          if [[ ! "$ARIGRAM_TELEGRAM_API_ID" =~ ^[1-9][0-9]{0,9}$ || ! "$ARIGRAM_TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]]; then
+            echo '::error::Set the registered Telegram application ID and hash in native-build.'
+            exit 1
+          fi
+          if [[ -z "$ARIGRAM_SERVICE_ORIGIN" ]]; then
+            echo '::notice::ARIGRAM_SERVICE_ORIGIN is unset, so the app will show the service as unconfigured.'
+          elif [[ ! "$ARIGRAM_SERVICE_ORIGIN" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+            echo '::error::ARIGRAM_SERVICE_ORIGIN must be an HTTPS origin without a path or port.'
+            exit 1
+          fi
+  release-exe:
+    needs: [verify-source, check-native-config]
+    runs-on: windows-2025
+    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Checkout the client with submodules
+        shell: bash
+        run: bash checkout-upstream.sh upstream --submodules
+      - name: Build Windows x64 Release
+        working-directory: upstream
+        shell: cmd
+        env:
+          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
+          CARGO_INCREMENTAL: '0'
+          PYTHONUNBUFFERED: '1'
+          SKIP_DUMPSYMS: '1'
+        run: |
+          if not "%GITHUB_REF%"=="refs/heads/main" (
+            set "ARIGRAM_TELEGRAM_API_ID=1"
+            set "ARIGRAM_TELEGRAM_API_HASH=00000000000000000000000000000000"
+          )
+          if not defined ARIGRAM_TELEGRAM_API_ID exit /b 1
+          if not defined ARIGRAM_TELEGRAM_API_HASH exit /b 1
+          for /f "usebackq tokens=*" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
+          if not defined VS_PATH exit /b 1
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44
+          if errorlevel 1 exit /b 1
+          if not exist ..\Libraries mkdir ..\Libraries
+          if not exist ..\ThirdParty mkdir ..\ThirdParty
+          call Telegram\build\prepare\win.bat silent
+          if errorlevel 1 exit /b 1
+          pushd Telegram
+          call configure.bat x64 -D TDESKTOP_API_ID=%ARIGRAM_TELEGRAM_API_ID% -D TDESKTOP_API_HASH=%ARIGRAM_TELEGRAM_API_HASH%
+          if errorlevel 1 exit /b 1
+          popd
+          set "_CL_=/MP1"
+          cmake --build out --config Release --target Telegram --parallel 1
+      - name: Verify the AriGram executable
+        shell: pwsh
+        run: |
+          $file = Get-Item -ErrorAction Stop upstream/out/Release/AriGram.exe
+          if ($file.VersionInfo.ProductName -ne 'AriGram') {
+            throw 'Unexpected Windows product name.'
+          }
+          $stream = [System.IO.File]::OpenRead($file.FullName)
+          try {
+            if ($stream.ReadByte() -ne 0x4d -or $stream.ReadByte() -ne 0x5a) {
+              throw 'The output is not a Windows executable.'
+            }
+          } finally {
+            $stream.Dispose()
+          }
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 was not found.' }
+          & $iscc /Qp AriGram.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install and launch the x64 candidate
+        shell: pwsh
+        run: |
+          $setup = Get-Item artifacts/AriGram-Setup-x64.exe
+          $folder = Join-Path $env:RUNNER_TEMP 'AriGram candidate install'
+          $install = Start-Process $setup.FullName -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS',
+            "/DIR=`"$folder`""
+          )
+          if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
+          $installed = Get-Item (Join-Path $folder 'AriGram.exe')
+          $built = Get-Item upstream/out/Release/AriGram.exe
+          if ((Get-FileHash $installed.FullName).Hash -ne (Get-FileHash $built.FullName).Hash) {
+            throw 'The installer contains a different executable.'
+          }
+
+          $profile = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'AriGram candidate profile')
+          $client = Start-Process $installed.FullName -PassThru -ArgumentList "-workdir `"$($profile.FullName)`""
+          try {
+            if ($client.WaitForExit(20000)) { throw "AriGram exited with code $($client.ExitCode)." }
+            if (!(Test-Path -LiteralPath (Join-Path $profile.FullName 'log.txt'))) {
+              throw 'AriGram did not initialize its profile.'
+            }
+          } finally {
+            if (!$client.HasExited) { Stop-Process -Id $client.Id }
+          }
+          foreach ($file in @($setup, $installed)) {
+            Get-FileHash -LiteralPath $file.FullName | Format-List
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            Write-Host "$($file.Name) Authenticode: $($signature.Status)"
+          }
+
+          New-Item -ItemType Directory portable/AriGramForcePortable -Force | Out-Null
+          foreach ($name in @('AriGram.exe', 'LICENSE', 'LEGAL')) {
+            Copy-Item -LiteralPath (Join-Path $folder $name) -Destination portable
+          }
+          'Keep this folder next to AriGram.exe for a portable profile.' |
+            Set-Content portable/AriGramForcePortable/README.txt
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: AriGram-Windows-x64
+          path: upstream/out/Release/AriGram.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: AriGram-Installer-x64
+          path: artifacts/AriGram-Setup-x64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: AriGram-Portable-x64
+          path: portable
+          if-no-files-found: error
+
   check-native-config:
     needs: verify-source
     if: >-
