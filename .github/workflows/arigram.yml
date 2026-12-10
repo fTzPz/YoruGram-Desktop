@@ -15,6 +15,14 @@ jobs:
         with:
           persist-credentials: false
       - run: bash checkout-upstream.sh upstream
+      - name: Run integrated native-module regression suite
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-base-dev
+          cmake -S tests -B "$RUNNER_TEMP/arigram-tests" -DARIGRAM_CLIENT_TREE="$GITHUB_WORKSPACE/upstream"
+          cmake --build "$RUNNER_TEMP/arigram-tests" --config Release --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/arigram-tests" --output-on-failure
   check-native-config:
     needs: verify-source
     if: >-
