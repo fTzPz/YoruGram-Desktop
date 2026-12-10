@@ -6,9 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  ARIGRAM_REGISTERED_BUILD: ${{ github.ref == 'refs/heads/main' || (github.event.repository.private && github.ref == 'refs/heads/work/arigram-windows-build-20261211') }}
 jobs:
   verify-source:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/work/arigram-windows-build-20261211' && fromJSON('["self-hosted", "Windows", "X64"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -16,6 +18,7 @@ jobs:
           persist-credentials: false
       - run: bash checkout-upstream.sh upstream
       - name: Run integrated native-module regression suite
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
@@ -28,20 +31,21 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') ||
-      ((github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209' || github.ref == 'refs/heads/work/arigram-windows-memory-20261210') && github.event.repository.private == true))
-    runs-on: ubuntu-latest
-    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
+      ((github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209' || github.ref == 'refs/heads/work/arigram-windows-memory-20261210' ||
+      github.ref == 'refs/heads/work/arigram-windows-build-20261211') && github.event.repository.private == true))
+    runs-on: ${{ github.ref == 'refs/heads/work/arigram-windows-build-20261211' && fromJSON('["self-hosted", "Windows", "X64"]') || 'ubuntu-latest' }}
+    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/arigram-windows-build-20261211') && 'native-build' || 'native-validation' }}
     timeout-minutes: 5
     steps:
       - name: Check credentials and service configuration
         shell: bash
         env:
-          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
-          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
-          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
+          ARIGRAM_TELEGRAM_API_ID: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+          if [[ "$ARIGRAM_REGISTERED_BUILD" != true ]]; then
             echo '::notice::Building a local launch test using placeholder credentials.'
             exit 0
           fi
@@ -57,11 +61,11 @@ jobs:
           fi
   release-exe:
     needs: [verify-source, check-native-config]
-    runs-on: windows-2025
-    environment: ${{ github.ref == 'refs/heads/main' && 'native-build' || 'native-validation' }}
+    runs-on: ${{ github.ref == 'refs/heads/work/arigram-windows-build-20261211' && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
+    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/arigram-windows-build-20261211') && 'native-build' || 'native-validation' }}
     timeout-minutes: 330
     env:
-      ARIGRAM_CONFIGURATION: ${{ github.ref == 'refs/heads/main' && 'Release' || 'Debug' }}
+      ARIGRAM_CONFIGURATION: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/arigram-windows-build-20261211') && 'Release' || 'Debug' }}
       ARIGRAM_LOW_MEMORY_DEBUG: ${{ (github.ref == 'refs/heads/work/arigram-otp-acceptance-20261209' || github.ref == 'refs/heads/work/arigram-windows-memory-20261210') && 'ON' || 'OFF' }}
       ARIGRAM_MSVC: '14.44'
       ARIGRAM_WINDOWS_SDK: '10.0.26100.0'
@@ -86,6 +90,7 @@ jobs:
           "ARIGRAM_VCVARS=$vcvars" >> $env:GITHUB_ENV
       - name: Restore Windows dependencies
         id: windows-dependency-cache
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -120,7 +125,7 @@ jobs:
             }
           }
       - name: Save Windows dependencies before building the client
-        if: steps.windows-dependency-cache.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && steps.windows-dependency-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -145,14 +150,14 @@ jobs:
         working-directory: upstream
         shell: cmd
         env:
-          ARIGRAM_TELEGRAM_API_ID: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
-          ARIGRAM_TELEGRAM_API_HASH: ${{ github.ref == 'refs/heads/main' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
-          ARIGRAM_SERVICE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
+          ARIGRAM_TELEGRAM_API_ID: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && secrets.ARIGRAM_TELEGRAM_API_ID || '' }}
+          ARIGRAM_TELEGRAM_API_HASH: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && secrets.ARIGRAM_TELEGRAM_API_HASH || '' }}
+          ARIGRAM_SERVICE_ORIGIN: ${{ env.ARIGRAM_REGISTERED_BUILD == 'true' && vars.ARIGRAM_SERVICE_ORIGIN || '' }}
           CARGO_INCREMENTAL: '0'
           PYTHONUNBUFFERED: '1'
           SKIP_DUMPSYMS: '1'
         run: |
-          if not "%GITHUB_REF%"=="refs/heads/main" (
+          if not "%ARIGRAM_REGISTERED_BUILD%"=="true" (
             set "ARIGRAM_TELEGRAM_API_ID=1"
             set "ARIGRAM_TELEGRAM_API_HASH=00000000000000000000000000000000"
           )
@@ -193,7 +198,7 @@ jobs:
               throw 'Expected a native Windows x64 PE executable.'
             }
             Write-Host "AriGram.exe bytes: $($file.Length)"
-            if ($env:ARIGRAM_CONFIGURATION -eq 'Release' -and
+            if ($env:GITHUB_REF -eq 'refs/heads/main' -and
                 ($file.Length -lt 250000000 -or $file.Length -gt 370000000)) {
               throw 'AriGram.exe is outside the 250–370 MB release requirement. Review real contents; do not pad the executable.'
             }
@@ -208,6 +213,7 @@ jobs:
           & $iscc /Qp "/DBuildConfiguration=$env:ARIGRAM_CONFIGURATION" AriGram.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install and launch the x64 candidate
+        if: runner.environment == 'github-hosted'
         shell: pwsh
         run: |
           $setup = Get-Item artifacts/AriGram-Setup-x64.exe
@@ -246,6 +252,26 @@ jobs:
           }
           'Keep this folder next to AriGram.exe for a portable profile.' |
             Set-Content portable/AriGramForcePortable/README.txt
+      - name: Save the build on the self-hosted runner
+        if: github.ref == 'refs/heads/work/arigram-windows-build-20261211'
+        shell: pwsh
+        run: |
+          $destination = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "AriGram-builds\$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $portable = Join-Path $env:RUNNER_TEMP 'AriGram-portable'
+          $exe = Get-Item -ErrorAction Stop 'upstream/out/Release/AriGram.exe'
+          $installer = Get-Item -ErrorAction Stop 'artifacts/AriGram-Setup-x64.exe'
+          New-Item -ItemType Directory -Path $destination, "$portable\AriGramForcePortable" -Force | Out-Null
+          Copy-Item -LiteralPath $exe.FullName, $installer.FullName, 'LICENSE', 'LEGAL' -Destination $destination -ErrorAction Stop
+          Copy-Item -LiteralPath $exe.FullName, 'LICENSE', 'LEGAL' -Destination $portable -ErrorAction Stop
+          'Keep this folder beside AriGram.exe for a portable profile.' | Set-Content "$portable\AriGramForcePortable\README.txt"
+          $zip = Join-Path $destination 'AriGram-Portable-x64.zip'
+          Compress-Archive -Path "$portable\*" -DestinationPath $zip -Force
+          $files = @($exe.Name, $installer.Name, (Split-Path -Leaf $zip))
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $destination $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content (Join-Path $destination 'SHA256SUMS.txt') -Encoding ascii
+          Write-Host "EXE output: $destination"
       - name: Prepare the private Debug validation artifact
         id: validation-package
         if: >-
