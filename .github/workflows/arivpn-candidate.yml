@@ -1,0 +1,50 @@
+name: AriVPN Windows candidate (GitHub hosted)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Qt for the hosted runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install aqtinstall==3.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'aqtinstall failed' }
+          python -m aqt install-qt windows desktop 6.12.1 win64_msvc2022_64 --outputdir "$env:RUNNER_TEMP/Qt"
+          if ($LASTEXITCODE -ne 0) { throw 'Qt installation failed' }
+      - name: Build, test and package unsigned candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qt = Join-Path $env:RUNNER_TEMP 'Qt/6.12.1/msvc2022_64'
+          $env:PATH = "$qt/bin;$env:PATH"
+          $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
+          $env:CMAKE_GENERATOR_PLATFORM = 'x64'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup is not installed on this runner' }
+          & ./client/build-windows.ps1 -QtRoot $qt -InnoSetupCompiler $iscc
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item client/artifacts/AriVPN-Setup-x64.exe dist/AriVPN-Windows-0.1.5-unsigned.exe
+          Compress-Archive -Path client/dist/* -DestinationPath dist/AriVPN-Windows-portable.zip
+          git archive --format=zip --output=dist/AriVPN-Windows-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          $manifest = @{project_commit=$env:GITHUB_SHA; version='0.1.5'; signing='unsigned candidate'; mode='proxy only'; device_acceptance='not performed'}
+          $manifest | ConvertTo-Json | Set-Content dist/manifest.json
+          Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AriVPN-Windows-unsigned-candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
