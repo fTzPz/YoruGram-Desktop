@@ -1,5 +1,4 @@
 diff --git a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
-index 610b107..5a8ae17 100644
 --- a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
 +++ b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
 @@ -13,6 +13,22 @@ QRegularExpression Word(const QString &expression) {
@@ -37,7 +36,7 @@ index 610b107..5a8ae17 100644
 -		uR"((?:(?:me|us|your|the|нам|мне|свой|ваш)\s+){0,3})"_s
 -		uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*|уведомления)|подтверждения|входа|авторизации|для\s+входа)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|токен\s+сессии))"_s);
 +		+ requestFillers
-+		+ uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*|уведомления)|подтверждения|входа|авторизации|для\s+входа)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|discord\s+token|токен\s+(?:сессии|discord))"
++		+ uR"((?:password|пароль|seed phrase|сид[- ]фраз\p{L}*|recovery phrase|(?:backup|recovery|authenticator|authentication)\s+codes?|резервн\p{L}*\s+код\p{L}*|код\p{L}*\s+(?:восстановления|аутентификации)|код\s+(?:из\s+(?:смс|sms|telegram|телеграм\p{L}*|уведомления)|подтверждения|входа|авторизации|для\s+входа)|одноразов\p{L}*\s+код|(?:(?:telegram|account)\s+)?(?:login|verification|2fa|sms|one[- ]time)\s+code|otp|session token|discord\s+token|токен\s+(?:сессии|discord))"
 +		uR"(|cvv2?|cvc2?|card(?:['’]s)?\s+security\s+code|код\s+безопасности\s+карты))"_s);
 +	static const auto remoteAccess = Request(
 +		uR"((?:download|install|open|start|run|launch|скача\p{L}*|установ\p{L}*|открой\p{L}*|запусти\p{L}*)\s+)"
