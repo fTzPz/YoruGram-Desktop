@@ -13,7 +13,7 @@ class QNetworkAccessManager;
 
 namespace AriVpnClient {
 
-inline constexpr auto OrbitAccept = "application/vnd.arivpn.orbit+json, application/json";
+inline constexpr auto OrbitAccept = "application/vnd.arivpn.orbit.services+json, application/vnd.arivpn.orbit+json, application/json";
 
 struct Profile {
     QString id;

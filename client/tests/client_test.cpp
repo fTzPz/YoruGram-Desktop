@@ -104,6 +104,14 @@ int main(int argc, char **argv) {
     check(orbitSubscription && orbitSubscription->profiles.first().matchesChecks("wifi", "youtube", now), "fresh Wi-Fi qualification");
     check(orbitSubscription && !orbitSubscription->profiles.first().matchesChecks("t2_mobile", "youtube", now), "separate mobile qualification");
     check(orbitSubscription && !orbitSubscription->profiles.first().matchesChecks("wifi", "youtube", now + 60), "stale qualification");
+    testedServer.insert("checks", QJsonObject{{"wifi", QJsonArray{"chatgpt", "discord", "telegram", "tiktok"}}});
+    orbit.insert("version", 3);
+    orbit.insert("servers", QJsonArray{testedServer});
+    const auto services = ParseSubscription(QJsonDocument(orbit).toJson(), now);
+    check(services && services->profiles.first().matchesChecks("wifi", "chatgpt", now), "service v3 qualification");
+    check(services && !services->profiles.first().matchesChecks("t2_mobile", "chatgpt", now), "service network isolation");
+    orbit.insert("version", 2);
+    check(!ParseSubscription(QJsonDocument(orbit).toJson(), now), "v2 rejects extended services");
     testedServer.insert("checks", QJsonObject{{"unrecognized", QJsonArray{"access"}}});
     orbit.insert("servers", QJsonArray{testedServer});
     check(!ParseSubscription(QJsonDocument(orbit).toJson(), now), "unknown network rejected");

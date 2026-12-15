@@ -57,10 +57,11 @@ bool Keys(const QJsonObject &object, const QSet<QString> &expected) {
     return QSet<QString>(list.begin(), list.end()) == expected;
 }
 
-bool ReadChecks(Profile &profile, const QJsonValue &value, const QJsonValue &expiry) {
+bool ReadChecks(Profile &profile, const QJsonValue &value, const QJsonValue &expiry, bool services) {
     static const auto networks = QSet<QString>{"wifi", "t2_mobile", "mts_mobile", "beeline_mobile",
         "megafon_mobile", "yota_mobile", "other_mobile"};
-    static const auto scenarios = QSet<QString>{"access", "youtube", "messengers", "fast", "gaming"};
+    auto scenarios = QSet<QString>{"access", "youtube", "messengers", "fast", "gaming"};
+    if (services) scenarios.unite(QSet<QString>{"chatgpt", "tiktok", "discord", "telegram"});
     if (!value.isObject() || !expiry.isDouble()) return false;
     const auto deadline = expiry.toDouble();
     const auto checks = value.toObject();
@@ -209,7 +210,8 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
     const auto document = QJsonDocument::fromJson(trimmed);
     if (!document.isObject()) return {};
     const auto root = document.object();
-    const auto orbit = root.value("version").toDouble() == 2;
+    const auto services = root.value("version").toDouble() == 3;
+    const auto orbit = services || root.value("version").toDouble() == 2;
     if (!Keys(root, {QStringLiteral("version"), QStringLiteral("title"),
         QStringLiteral("expires_at"), QStringLiteral("servers")})
         || !root.value("version").isDouble() || (!orbit && root.value("version").toDouble() != 1)
@@ -238,7 +240,7 @@ std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bo
             || (node.value("tier").toString() != u"FREE" && node.value("tier").toString() != u"PREMIUM")) return {};
         auto profile = native ? ParseNativeNode(node) : ParseVless(node.value("uri").toString());
         if (!profile) return {};
-        if (orbit && !ReadChecks(*profile, checks, checksUntil)) return {};
+        if (orbit && !ReadChecks(*profile, checks, checksUntil, services)) return {};
         profile->id = node.value("id").toString();
         profile->name = node.value("name").toString();
         profile->country = node.value("country").toString();

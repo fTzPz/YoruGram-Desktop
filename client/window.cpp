@@ -309,11 +309,25 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     _usage->setAccessibleName(QStringLiteral("Сценарий"));
     const QList<QPair<QString, QString>> scenarios = {
         {"Все сценарии", ""}, {"YouTube", "youtube"}, {"Мессенджеры", "messengers"},
-        {"Быстрые", "fast"}, {"Игры", "gaming"}};
+        {"Быстрые", "fast"}, {"Игры", "gaming"}, {"ChatGPT", "chatgpt"},
+        {"TikTok", "tiktok"}, {"Discord", "discord"}, {"Telegram", "telegram"}};
     for (const auto &entry : scenarios) _usage->addItem(entry.first, entry.second);
     usageFilters->addWidget(_accessNetwork, 1);
     usageFilters->addWidget(_usage, 1);
     root->addLayout(usageFilters);
+    const auto serviceRow = new QHBoxLayout;
+    const QList<QPair<QString, QString>> serviceBanners = {{"Игры", "gaming"}, {"YouTube", "youtube"},
+        {"ChatGPT", "chatgpt"}, {"TikTok", "tiktok"}, {"Discord", "discord"}, {"Telegram", "telegram"}};
+    for (const auto &entry : serviceBanners) {
+        const auto banner = new QPushButton(entry.first);
+        banner->setToolTip(QStringLiteral("Фильтр по свежим проверкам, не гарантия доступности"));
+        banner->setStyleSheet(QStringLiteral("QPushButton { background:#322348; border-radius:12px; padding:10px 6px; }"));
+        serviceRow->addWidget(banner, 1);
+        connect(banner, &QPushButton::clicked, this, [this, key = entry.second] {
+            if (_usage->isEnabled()) _usage->setCurrentIndex(_usage->findData(key));
+        });
+    }
+    root->addLayout(serviceRow);
     _catalogCount = Label(QStringLiteral("Серверов: 0"), "muted");
     root->addWidget(_catalogCount);
     _servers = new QListWidget;
