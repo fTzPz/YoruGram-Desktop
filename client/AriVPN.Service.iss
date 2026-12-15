@@ -1,5 +1,5 @@
 ; Isolated Windows acceptance package. No automatic VPN connection is started.
-#define Version "0.1.4"
+#define Version "0.2.0"
 [Setup]
 AppId={{BA70B85A-353E-463C-BD8B-1D38A0D88CB0}
 AppName=AriVPN System Test

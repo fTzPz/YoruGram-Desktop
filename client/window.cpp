@@ -125,7 +125,7 @@ QLabel *Label(const QString &text, const char *name = "") {
 }
 
 Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(origin) {
-    setWindowTitle(QStringLiteral("AriVPN • AriGram"));
+    setWindowTitle(QStringLiteral("AriVPN Orbit • AriGram"));
     resize(940, 780);
     setMinimumSize(720, 620);
     _network.setProxy(QNetworkProxy::NoProxy);
@@ -185,7 +185,8 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     root->setSpacing(11);
     const auto header = new QHBoxLayout;
     const auto identity = new QVBoxLayout;
-    identity->addWidget(Label(QStringLiteral("AriVPN"), "brand"));
+    identity->addWidget(Label(QStringLiteral("AriVPN Orbit"), "brand"));
+    identity->addWidget(Label(QStringLiteral("Каталог · Подключение · Профиль"), "eyebrow"));
     header->addLayout(identity);
     header->addStretch();
     const auto account = new QPushButton(QStringLiteral("Мой AriGram ↗"));
@@ -285,7 +286,8 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
 
     const auto filters = new QHBoxLayout;
     _search = new QLineEdit;
-    _search->setPlaceholderText(QStringLiteral("Найти сервер"));
+    _search->setPlaceholderText(QStringLiteral("Название или код страны"));
+    _search->setMaxLength(80);
     _country = new QComboBox;
     _country->addItem(QStringLiteral("Все страны"), QString());
     _refresh = new QPushButton(QStringLiteral("Обновить"));
@@ -312,7 +314,10 @@ Window::Window(const QString &origin, [[maybe_unused]] bool preview) : _origin(o
     usageFilters->addWidget(_accessNetwork, 1);
     usageFilters->addWidget(_usage, 1);
     root->addLayout(usageFilters);
+    _catalogCount = Label(QStringLiteral("Серверов: 0"), "muted");
+    root->addWidget(_catalogCount);
     _servers = new QListWidget;
+    _servers->setUniformItemSizes(true);
     _servers->setMinimumHeight(116);
     _emptyServers = Label(QStringLiteral("Добавьте подписку, чтобы выбрать сервер"), "muted");
     _emptyServers->setAlignment(Qt::AlignCenter);
@@ -638,6 +643,7 @@ void Window::rebuildServers() {
     const auto selectedId = _servers->currentItem() ? _servers->currentItem()->data(Qt::UserRole + 1).toString() : QString();
     _servers->clear();
     _emptyServers->setVisible(true);
+    _catalogCount->setText(QStringLiteral("Серверов: 0"));
     const auto subscription = activeSubscription();
     _emptyServers->setText(subscription
         ? QStringLiteral("Нет серверов по выбранному фильтру и свежим проверкам")
@@ -649,7 +655,8 @@ void Window::rebuildServers() {
     for (auto i = 0; i < subscription->profiles.size(); ++i) {
         const auto &profile = subscription->profiles[i];
         if (!profile.matchesChecks(network, scenario, now)
-            || !profile.name.contains(_search->text(), Qt::CaseInsensitive)
+            || (!profile.name.contains(_search->text(), Qt::CaseInsensitive)
+                && !profile.country.contains(_search->text(), Qt::CaseInsensitive))
             || (!_country->currentData().toString().isEmpty()
                 && _country->currentData().toString() != profile.country)) continue;
         const auto country = profile.country.isEmpty() ? QStringLiteral("Личный") : profile.country;
@@ -667,6 +674,7 @@ void Window::rebuildServers() {
         for (auto i = 0; i < _servers->count(); ++i) if (_servers->item(i)->data(Qt::UserRole + 1).toString() == selectedId) row = i;
         _servers->setCurrentRow(row);
     }
+    _catalogCount->setText(QStringLiteral("Показано %1 из %2 профилей").arg(_servers->count()).arg(subscription->profiles.size()));
     _emptyServers->setVisible(_servers->count() == 0);
 }
 
@@ -701,8 +709,10 @@ void Window::renderState() {
     _search->setEnabled(available); _country->setEnabled(available);
     _accessNetwork->setEnabled(available); _usage->setEnabled(available);
     _connect->setText(active ? QStringLiteral("Отключить") : QStringLiteral("Подключить"));
+    const auto subscription = activeSubscription();
+    const auto validAccess = subscription && (!subscription->expiresAt || subscription->expiresAt > QDateTime::currentSecsSinceEpoch());
     _connect->setEnabled(!_loading && state != Engine::State::Stopping
-        && (active || (activeSubscription() && _servers->currentItem())));
+        && (active || (validAccess && _servers->currentItem())));
     _copy->setEnabled(state == Engine::State::Ready && !_engine.systemMode());
     _status->setText(state == Engine::State::Ready ? (_engine.systemMode() ? QStringLiteral("HTTPS через системный туннель работает") : QStringLiteral("Защищённый прокси работает"))
         : state == Engine::State::Starting || state == Engine::State::Verifying ? QStringLiteral("Подключение")

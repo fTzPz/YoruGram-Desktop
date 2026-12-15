@@ -35,11 +35,11 @@ jobs:
           & ./client/build-windows.ps1 -QtRoot $qt -InnoSetupCompiler $iscc
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item client/artifacts/AriVPN-Setup-x64.exe dist/AriVPN-Windows-0.1.5-unsigned.exe
+          Copy-Item client/artifacts/AriVPN-Setup-x64.exe dist/AriVPN-Windows-0.2.0-unsigned.exe
           Compress-Archive -Path client/dist/* -DestinationPath dist/AriVPN-Windows-portable.zip
           git archive --format=zip --output=dist/AriVPN-Windows-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
-          $manifest = @{project_commit=$env:GITHUB_SHA; version='0.1.5'; signing='unsigned candidate'; mode='proxy only'; device_acceptance='not performed'}
+          $manifest = @{project_commit=$env:GITHUB_SHA; version='0.2.0'; signing='unsigned candidate'; mode='proxy only'; device_acceptance='not performed'}
           $manifest | ConvertTo-Json | Set-Content dist/manifest.json
           Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist/SHA256SUMS
       - uses: actions/upload-artifact@v4

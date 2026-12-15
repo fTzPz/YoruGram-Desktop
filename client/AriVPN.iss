@@ -1,4 +1,4 @@
-#define Version "0.1.5"
+#define Version "0.2.0"
 [Setup]
 AppId={{E652F556-54B8-4BED-85EF-45E3C02AD11C}
 AppName=AriVPN

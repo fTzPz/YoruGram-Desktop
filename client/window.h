@@ -71,6 +71,7 @@ private:
     QLabel *_notice = nullptr;
     QLabel *_metric = nullptr;
     QLabel *_emptyServers = nullptr;
+    QLabel *_catalogCount = nullptr;
     QListWidget *_servers = nullptr;
     QLineEdit *_search = nullptr;
     QLineEdit *_url = nullptr;
