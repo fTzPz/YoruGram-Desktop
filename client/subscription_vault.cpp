@@ -100,7 +100,7 @@ std::optional<SavedSubscription> SubscriptionVault::load(const QString &origin, 
     }
     auto payload = plain.sliced(separator + 1).toByteArray();
     auto parsed = ParseSubscription(payload, now);
-    if (!parsed) return {};
+    if (!parsed || (!source.isEmpty() && parsed->expiresAt == 0)) return {};
     return SavedSubscription{{std::move(*parsed), std::move(payload)}, source};
 }
 

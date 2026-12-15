@@ -539,32 +539,34 @@ void Window::loadUrl(const QString &input) {
     if (origin.isEmpty()) {
         const auto candidate = QUrl(input.trimmed(), QUrl::StrictMode);
         origin = QStringLiteral("https://") + candidate.host();
-        if (SubscriptionUrl(input, origin).isEmpty()) {
-            showError(QStringLiteral("Нужна HTTPS-ссылка AriVPN вида /v1/vpn/sub/… без порта и посторонних параметров."));
+    }
+    auto url = SubscriptionUrl(input, origin);
+    const auto external = url.isEmpty();
+    if (external) {
+        url = ExternalSubscriptionUrl(input);
+        if (url.isEmpty()) {
+            showError(QStringLiteral("Нужна HTTPS-ссылка AriVPN или внешний HTTPS-список без перенаправлений."));
             return;
         }
+        if (QMessageBox::question(this, QStringLiteral("Внешняя подписка"),
+            QStringLiteral("Разово загрузить список с %1?\n\nСохраняются только проверенные VLESS-профили. Ссылка не сохраняется. Срок и принадлежность узлов AriVPN не подтверждены.")
+                .arg(url.host()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    } else if (_origin.isEmpty()) {
         if (QMessageBox::question(this, QStringLiteral("Источник подписки"),
             QStringLiteral("Загрузить подписку с %1?\n\nСекретная ссылка будет отправлена только этому серверу. Проверьте, что это ваш сервис AriVPN. Импорт не запускает подключение.")
-                .arg(candidate.host()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
-    }
-    const auto url = SubscriptionUrl(input, origin);
-    if (url.isEmpty()) {
-        showError(_origin.isEmpty()
-            ? QStringLiteral("Адрес собственного сервиса не настроен в этой сборке. Доступен импорт JSON или VLESS из файла/буфера.")
-            : QStringLiteral("Нужна ссылка собственного сервиса AriGram без перенаправлений и дополнительных параметров."));
-        return;
+                .arg(url.host()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     }
     _loading = true;
     const auto generation = ++_fetchGeneration;
     renderState();
     _notice->setText(QStringLiteral("Загружается подписка с %1…").arg(url.host()));
-    FetchSubscription(&_network, url, [this, url, generation](std::optional<ImportedSubscription> result, const QString &error) {
+    FetchSubscription(&_network, url, [this, url, external, generation](std::optional<ImportedSubscription> result, const QString &error) {
         if (generation != _fetchGeneration) return;
         _loading = false;
-        if (result) acceptSubscription(std::move(*result), url);
+        if (result) acceptSubscription(std::move(*result), external ? QUrl() : url);
         else showError(error + QStringLiteral(" Текущая подписка сохранена."));
         renderState();
-    });
+    }, external);
 }
 
 void Window::acceptSubscription(ImportedSubscription imported, const QUrl &source) {

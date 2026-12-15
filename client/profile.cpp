@@ -291,10 +291,23 @@ QUrl SubscriptionUrl(const QString &input, const QString &origin) {
     return result;
 }
 
+QUrl ExternalSubscriptionUrl(const QString &input) {
+    if (input.size() > 2048) return {};
+    const auto url = QUrl(input.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != u"https" || !DnsName(url.host())
+        || !QHostAddress(url.host()).isNull() || !url.userInfo().isEmpty()
+        || url.port() != -1 || url.hasFragment() || url.path().size() < 2
+        || url.path(QUrl::FullyDecoded).startsWith(u"/v1/vpn/sub/")) return {};
+    return url;
+}
+
 void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
-        std::function<void(std::optional<ImportedSubscription>, QString)> done) {
+        std::function<void(std::optional<ImportedSubscription>, QString)> done, bool external) {
     auto request = QNetworkRequest(url);
-    request.setRawHeader("Accept", OrbitAccept);
+    request.setRawHeader("Accept", external ? "text/plain, application/octet-stream" : OrbitAccept);
+    request.setRawHeader("Accept-Encoding", "identity");
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
     request.setRawHeader("Cache-Control", "no-store");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -305,16 +318,21 @@ void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
     QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
         if (reply->bytesAvailable() > kMaxBytes) reply->abort();
     });
-    QObject::connect(reply, &QNetworkReply::finished, manager, [reply, done = std::move(done)] {
+    QObject::connect(reply, &QNetworkReply::finished, manager, [reply, done = std::move(done), external] {
         const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         auto result = std::optional<ImportedSubscription>();
         if (reply->error() == QNetworkReply::NoError && status == 200) {
             auto payload = reply->readAll();
-            if (auto parsed = ParseManifest(payload, QDateTime::currentSecsSinceEpoch(), false)) {
+            const auto now = QDateTime::currentSecsSinceEpoch();
+            auto parsed = external && !payload.trimmed().startsWith('{')
+                ? ParseSubscription(payload, now)
+                : external ? std::optional<Subscription>() : ParseManifest(payload, now, false);
+            if (parsed && (!external || parsed->expiresAt == 0)) {
                 result = ImportedSubscription{std::move(*parsed), std::move(payload)};
             }
         }
-        const auto reason = status == 503 ? QStringLiteral("Узлы ещё не подтвердили доступ. Обновите позже.")
+        const auto reason = external ? QStringLiteral("Внешний список не загружен или содержит неподдерживаемые профили.")
+            : status == 503 ? QStringLiteral("Узлы ещё не подтвердили доступ. Обновите позже.")
             : (status == 404 || status == 410) ? QStringLiteral("Ссылка недействительна или срок доступа истёк.")
             : QStringLiteral("Подписка не загружена. Проверьте источник, срок и соединение.");
         reply->deleteLater();

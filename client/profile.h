@@ -49,8 +49,9 @@ std::optional<Profile> ParseVless(const QString &uri);
 std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now);
 std::optional<Subscription> ParseNativeSubscription(const QByteArray &data, qint64 now);
 QUrl SubscriptionUrl(const QString &input, const QString &origin);
+QUrl ExternalSubscriptionUrl(const QString &input);
 void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
-    std::function<void(std::optional<ImportedSubscription>, QString)> done);
+    std::function<void(std::optional<ImportedSubscription>, QString)> done, bool external = false);
 QByteArray XrayConfiguration(const Profile &profile, quint16 port,
     const QString &user, const QString &password);
 

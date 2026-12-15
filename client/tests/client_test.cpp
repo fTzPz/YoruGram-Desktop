@@ -158,6 +158,14 @@ int main(int argc, char **argv) {
     nativeServer.insert("port", 443.5);
     nativeDocument.insert("servers", QJsonArray{nativeServer});
     check(!ParseNativeSubscription(QJsonDocument(nativeDocument).toJson(), now), "fractional native port rejected");
+    const auto external = QStringLiteral("https://vpn.example/fixture-only?token=sample");
+    check(!ExternalSubscriptionUrl(external).isEmpty(), "explicit external HTTPS source");
+    check(ExternalSubscriptionUrl(QString(external).replace("https:", "http:")).isEmpty(), "external HTTP rejected");
+    check(ExternalSubscriptionUrl(QString(external).replace("vpn.example", "127.0.0.1")).isEmpty(), "external IP rejected");
+    check(ExternalSubscriptionUrl(QString(external).replace("vpn.example", "user@vpn.example")).isEmpty(), "external userinfo rejected");
+    check(ExternalSubscriptionUrl(QString(external).replace("vpn.example", "vpn.example:443")).isEmpty(), "external explicit port rejected");
+    check(ExternalSubscriptionUrl(external + "#fragment").isEmpty(), "external fragment rejected");
+    check(ExternalSubscriptionUrl("https://vpn.example/v1/vpn/sub/" + QString(43, u'A')).isEmpty(), "managed route not treated as external");
     const auto origin = QStringLiteral("https://vpn.example");
     const auto link = origin + QStringLiteral("/v1/vpn/sub/") + QString(43, u'A');
     check(!SubscriptionUrl(link, origin).isEmpty(), "own subscription URL");
