@@ -1,6 +1,8 @@
 #include "profile.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
+#include <QStringDecoder>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -161,14 +163,48 @@ std::optional<Profile> ParseVless(const QString &uri) {
 
 namespace {
 
+// Local imports are intentionally separate from authenticated network manifests.
+std::optional<Subscription> ParseLocalList(QByteArray text) {
+    if (!text.startsWith("vless://")) {
+        text.replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "");
+        static const auto alphabet = QRegularExpression(QStringLiteral("\\A[A-Za-z0-9+/_-]+={0,2}\\z"));
+        if (!alphabet.match(QString::fromLatin1(text)).hasMatch()) return {};
+        const auto standard = text.contains('+') || text.contains('/');
+        const auto urlSafe = text.contains('-') || text.contains('_');
+        if (standard && urlSafe) return {};
+        const auto encoding = urlSafe ? QByteArray::Base64UrlEncoding : QByteArray::Base64Encoding;
+        const auto decoded = QByteArray::fromBase64Encoding(text, encoding | QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded) return {};
+        const auto canonical = decoded.decoded.toBase64(encoding);
+        const auto unpadded = decoded.decoded.toBase64(encoding | QByteArray::OmitTrailingEquals);
+        if (text != canonical && text != unpadded) return {};
+        text = decoded.decoded.trimmed();
+    }
+    if (!text.startsWith("vless://")) return {};
+    auto utf8 = QStringDecoder(QStringDecoder::Utf8);
+    const QString decodedText = utf8(text);
+    if (utf8.hasError()) return {};
+    auto result = Subscription{QStringLiteral("VLESS"), 0, {}};
+    auto ids = QSet<QString>();
+    for (const auto &line : decodedText.split(u'\n')) {
+        const auto trimmed = line.trimmed();
+        if (trimmed.isEmpty()) continue;
+        auto profile = ParseVless(trimmed);
+        if (!profile || result.profiles.size() >= 512) return {};
+        const auto identity = (profile->host + u':' + QString::number(profile->port)
+            + u'/' + profile->serverName + u'/' + profile->publicKey).toUtf8();
+        profile->id = QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+        if (ids.contains(profile->id)) return {};
+        ids.insert(profile->id);
+        result.profiles.push_back(*profile);
+    }
+    if (result.profiles.isEmpty()) return {};
+    return result;
+}
+
 std::optional<Subscription> ParseManifest(const QByteArray &data, qint64 now, bool native) {
     if (data.isEmpty() || data.size() > kMaxBytes) return {};
     const auto trimmed = data.trimmed();
-    if (!native && trimmed.startsWith("vless://")) {
-        const auto profile = ParseVless(QString::fromUtf8(trimmed));
-        if (!profile) return {};
-        return Subscription{QStringLiteral("Личный профиль"), 0, {*profile}};
-    }
     if (!NoDuplicateKeys(trimmed)) return {};
     const auto document = QJsonDocument::fromJson(trimmed);
     if (!document.isObject()) return {};
@@ -227,7 +263,10 @@ bool Profile::matchesChecks(const QString &network, const QString &scenario, qin
 }
 
 std::optional<Subscription> ParseSubscription(const QByteArray &data, qint64 now) {
-    return ParseManifest(data, now, false);
+    if (data.isEmpty() || data.size() > kMaxBytes) return {};
+    const auto trimmed = data.trimmed();
+    if (trimmed.startsWith('{')) return ParseManifest(trimmed, now, false);
+    return ParseLocalList(trimmed);
 }
 
 std::optional<Subscription> ParseNativeSubscription(const QByteArray &data, qint64 now) {
@@ -271,7 +310,7 @@ void FetchSubscription(QNetworkAccessManager *manager, const QUrl &url,
         auto result = std::optional<ImportedSubscription>();
         if (reply->error() == QNetworkReply::NoError && status == 200) {
             auto payload = reply->readAll();
-            if (auto parsed = ParseSubscription(payload, QDateTime::currentSecsSinceEpoch())) {
+            if (auto parsed = ParseManifest(payload, QDateTime::currentSecsSinceEpoch(), false)) {
                 result = ImportedSubscription{std::move(*parsed), std::move(payload)};
             }
         }

@@ -526,7 +526,7 @@ void Window::importData(const QByteArray &data) {
     if (trimmed.startsWith("https://")) { loadUrl(QString::fromUtf8(trimmed)); return; }
     auto subscription = ParseSubscription(trimmed, QDateTime::currentSecsSinceEpoch());
     if (!subscription) {
-        showError(QStringLiteral("Нужна действующая подписка AriVPN JSON или VLESS + REALITY + Vision ссылка. Текущая подписка сохранена."));
+        showError(QStringLiteral("Нужен AriVPN JSON или локальный список VLESS + REALITY + Vision (обычный текст или Base64). Текущая подписка сохранена."));
         return;
     }
     acceptSubscription({std::move(*subscription), trimmed}, {});

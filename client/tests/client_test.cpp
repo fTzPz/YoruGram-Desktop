@@ -108,7 +108,23 @@ int main(int argc, char **argv) {
     orbit.insert("servers", QJsonArray{testedServer});
     check(!ParseSubscription(QJsonDocument(orbit).toJson(), now), "unknown network rejected");
     check(!ParseSubscription(bytes, now + 3601), "expired manifest");
-    check(ParseSubscription(uri.toUtf8(), now)->expiresAt == 0, "raw URI has unknown expiry");
+    const auto raw = ParseSubscription(uri.toUtf8(), now);
+    check(raw && raw->expiresAt == 0 && !raw->profiles.first().id.isEmpty(), "raw URI has unknown expiry and stable id");
+    const auto uri2 = QString(uri).replace("@vpn.example", "@second.example");
+    const auto list = uri.toUtf8() + "\r\n" + uri2.toUtf8() + "\n";
+    const auto plainList = ParseSubscription(list, now);
+    check(plainList && plainList->profiles.size() == 2, "plain multiline local import");
+    for (const auto encoded : {list.toBase64(), list.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)}) {
+        const auto parsedList = ParseSubscription(encoded, now);
+        check(parsedList && plainList && *parsedList == *plainList, "canonical Base64 local list");
+    }
+    check(!ParseSubscription((uri.toUtf8() + "\n" + uri.toUtf8()).toBase64(), now), "duplicate local endpoint rejected");
+    check(!ParseSubscription((list + "https://example.test/").toBase64(), now), "mixed local list rejected");
+    check(!ParseSubscription(bytes.toBase64(), now), "Base64 managed manifest rejected");
+    check(!ParseSubscription(list.toBase64().toBase64(), now), "nested encoding rejected");
+    check(!ParseSubscription(QByteArray("A==="), now), "bad padding rejected");
+    check(!ParseSubscription((uri.toUtf8() + "\n" + QByteArray(1, char(0xff))).toBase64(), now), "invalid UTF-8 rejected");
+    check(!ParseNativeSubscription(list.toBase64(), now), "native manifest cannot be local list");
     auto extra = document; extra.insert("outbounds", QJsonArray{});
     check(!ParseSubscription(QJsonDocument(extra).toJson(), now), "arbitrary config forbidden");
     auto duplicates = document; duplicates.insert("servers", QJsonArray{server, server});
