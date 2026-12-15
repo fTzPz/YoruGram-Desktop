@@ -190,7 +190,7 @@ std::optional<Subscription> ParseLocalList(QByteArray text) {
         const auto trimmed = line.trimmed();
         if (trimmed.isEmpty()) continue;
         auto profile = ParseVless(trimmed);
-        if (!profile || result.profiles.size() >= 512) return {};
+        if (!profile || result.profiles.size() >= 1024) return {};
         const auto identity = (profile->host + u':' + QString::number(profile->port)
             + u'/' + profile->serverName + u'/' + profile->publicKey).toUtf8();
         profile->id = QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());

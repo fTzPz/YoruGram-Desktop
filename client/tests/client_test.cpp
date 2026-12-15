@@ -125,6 +125,15 @@ int main(int argc, char **argv) {
     check(!ParseSubscription(QByteArray("A==="), now), "bad padding rejected");
     check(!ParseSubscription((uri.toUtf8() + "\n" + QByteArray(1, char(0xff))).toBase64(), now), "invalid UTF-8 rejected");
     check(!ParseNativeSubscription(list.toBase64(), now), "native manifest cannot be local list");
+    auto largeList = QByteArray();
+    for (int i = 0; i < 1024; ++i) {
+        largeList += QString(uri).replace("@vpn.example", QStringLiteral("@node%1.example").arg(i)).toUtf8() + "\n";
+    }
+    const auto large = ParseSubscription(largeList, now);
+    check(large && large->profiles.size() == 1024, "large local catalogue");
+    const auto largeEncoded = ParseSubscription(largeList.toBase64(), now);
+    check(largeEncoded && largeEncoded->profiles.size() == 1024, "large Base64 catalogue");
+    check(!ParseSubscription(largeList + uri.toUtf8(), now), "too many distinct local profiles");
     auto extra = document; extra.insert("outbounds", QJsonArray{});
     check(!ParseSubscription(QJsonDocument(extra).toJson(), now), "arbitrary config forbidden");
     auto duplicates = document; duplicates.insert("servers", QJsonArray{server, server});
