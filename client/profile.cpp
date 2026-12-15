@@ -285,7 +285,7 @@ QUrl SubscriptionUrl(const QString &input, const QString &origin) {
         || !pathPattern.match(url.path(QUrl::FullyEncoded)).hasMatch()) return {};
     const auto query = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
     if (!query.isEmpty() && (query.size() != 1 || query[0].first != u"format"
-        || (query[0].second != u"arigram" && query[0].second != u"vless"))) return {};
+        || (query[0].second != u"arigram" && query[0].second != u"vless" && query[0].second != u"plain"))) return {};
     auto result = url;
     result.setQuery(QStringLiteral("format=arigram"));
     return result;

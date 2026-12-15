@@ -179,6 +179,7 @@ int main(int argc, char **argv) {
     const auto link = origin + QStringLiteral("/v1/vpn/sub/") + QString(43, u'A');
     check(!SubscriptionUrl(link, origin).isEmpty(), "own subscription URL");
     check(SubscriptionUrl(link, origin).query() == u"format=arigram", "typed format requested");
+    check(SubscriptionUrl(link + "?format=plain", origin).query() == u"format=arigram", "plain link normalizes to managed JSON");
     check(SubscriptionUrl(link, QString()).isEmpty(), "unconfigured origin");
     check(SubscriptionUrl(QString(link).replace("vpn.example", "attacker.example"), origin).isEmpty(), "foreign origin");
     check(SubscriptionUrl(link + "?format=arigram&format=arigram", origin).isEmpty(), "duplicate format");
