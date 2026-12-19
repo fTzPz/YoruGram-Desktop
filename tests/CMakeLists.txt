@@ -56,3 +56,12 @@ target_compile_options(ariguard_extended_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:
 target_include_directories(ariguard_extended_test PRIVATE "${client_sources}")
 target_link_libraries(ariguard_extended_test PRIVATE Qt6::Core)
 add_test(NAME ariguard_extended_test COMMAND ariguard_extended_test)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+add_executable(ari_media_test ari_media_test.cpp)
+target_compile_features(ari_media_test PRIVATE cxx_std_20)
+target_compile_options(ari_media_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_include_directories(ari_media_test PRIVATE "${client_sources}")
+target_link_libraries(ari_media_test PRIVATE Qt6::Widgets)
+add_test(NAME ari_media_test COMMAND ari_media_test)
+set_tests_properties(ari_media_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

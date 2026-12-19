@@ -1,0 +1,180 @@
+diff --git a/Telegram/SourceFiles/data/ari_media.h b/Telegram/SourceFiles/data/ari_media.h
+new file mode 100644
+index 0000000..dae182f
+--- /dev/null
++++ b/Telegram/SourceFiles/data/ari_media.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++#include <QtCore/QSettings>
++#include <atomic>
++
++namespace AriMedia {
++
++enum Scope : int { Direct = 1, Group = 2, Channel = 4 };
++constexpr int kDefault = Group | Channel;
++constexpr int kAll = kDefault | Direct;
++
++inline int readMask() {
++	QSettings prefs(QSettings::IniFormat, QSettings::UserScope,
++		QStringLiteral("AriGram"), QStringLiteral("Playback"));
++	prefs.setFallbacksEnabled(false);
++	bool ok = false;
++	const auto mask = prefs.value(QStringLiteral("autoplay"), kDefault).toInt(&ok);
++	return (ok && mask >= 0 && mask <= kAll) ? mask : kDefault;
++}
++
++inline std::atomic<int> &mask() {
++	static std::atomic<int> result{readMask()};
++	return result;
++}
++
++inline bool allowed(Scope scope) {
++	return (mask().load() & scope) != 0;
++}
++
++inline bool save(int value) {
++	if (value < 0 || value > kAll) {
++		return false;
++	}
++	QSettings prefs(QSettings::IniFormat, QSettings::UserScope,
++		QStringLiteral("AriGram"), QStringLiteral("Playback"));
++	prefs.setValue(QStringLiteral("autoplay"), value);
++	prefs.sync();
++	if (prefs.status() != QSettings::NoError) {
++		return false;
++	}
++	mask().store(value);
++	return true;
++}
++
++} // namespace AriMedia
+diff --git a/Telegram/SourceFiles/data/data_auto_download.cpp b/Telegram/SourceFiles/data/data_auto_download.cpp
+index 5a92f9b..cf0149b 100644
+--- a/Telegram/SourceFiles/data/data_auto_download.cpp
++++ b/Telegram/SourceFiles/data/data_auto_download.cpp
+@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "data/data_auto_download.h"
++#include "data/ari_media.h"
+ 
+ #include "data/data_document.h"
+ #include "data/data_peer.h"
+@@ -427,6 +428,14 @@ bool ShouldAutoPlay(
+ 		const Full &data,
+ 		not_null<PeerData*> peer,
+ 		not_null<DocumentData*> document) {
++	if (document->isVideoFile() || document->isVideoMessage()) {
++		const auto source = SourceFromPeer(peer);
++		const auto scope = (source == Source::User) ? AriMedia::Direct
++			: (source == Source::Group) ? AriMedia::Group : AriMedia::Channel;
++		if (!AriMedia::allowed(scope)) {
++			return false;
++		}
++	}
+ 	if (document->sticker()) {
+ 		return true;
+ 	}
+diff --git a/Telegram/SourceFiles/settings/sections/ari_media_dialog.h b/Telegram/SourceFiles/settings/sections/ari_media_dialog.h
+new file mode 100644
+index 0000000..672d2ee
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/ari_media_dialog.h
+@@ -0,0 +1,49 @@
++#pragma once
++
++#include "data/ari_media.h"
++#include <QtWidgets/QCheckBox>
++#include <QtWidgets/QDialog>
++#include <QtWidgets/QDialogButtonBox>
++#include <QtWidgets/QLabel>
++#include <QtWidgets/QVBoxLayout>
++
++namespace AriMedia {
++
++inline void configure(QWidget *parent, bool russian) {
++	const auto dialog = new QDialog(parent);
++	dialog->setAttribute(Qt::WA_DeleteOnClose);
++	dialog->setWindowTitle(QStringLiteral("AriMedia"));
++	const auto layout = new QVBoxLayout(dialog);
++	layout->addWidget(new QLabel(russian
++		? QStringLiteral("Автозапуск видео и видеосообщений")
++		: QStringLiteral("Play videos and video messages automatically")));
++	const auto add = [=](Scope scope, const QString &title) {
++		const auto box = new QCheckBox(title);
++		box->setChecked(allowed(scope));
++		layout->addWidget(box);
++		return box;
++	};
++	const auto direct = add(Direct, russian ? QStringLiteral("Личные чаты") : QStringLiteral("Private chats"));
++	const auto group = add(Group, russian ? QStringLiteral("Группы") : QStringLiteral("Groups"));
++	const auto channel = add(Channel, russian ? QStringLiteral("Каналы") : QStringLiteral("Channels"));
++	const auto info = new QLabel(russian
++		? QStringLiteral("Ограничения загрузки сохраняются.")
++		: QStringLiteral("Download restrictions still apply."));
++	layout->addWidget(info);
++	const auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
++	layout->addWidget(buttons);
++	QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
++	QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
++		if (save((direct->isChecked() ? int(Direct) : 0)
++				| (group->isChecked() ? int(Group) : 0)
++				| (channel->isChecked() ? int(Channel) : 0))) {
++			dialog->accept();
++		} else {
++			info->setText(russian ? QStringLiteral("Ошибка записи настроек.")
++				: QStringLiteral("Could not save settings."));
++		}
++	});
++	dialog->open();
++}
++
++} // namespace AriMedia
+diff --git a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+index a02891f..676f739 100644
+--- a/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
++++ b/Telegram/SourceFiles/settings/sections/ariguard_message.cpp
+@@ -89,6 +89,13 @@ QString DescribeMessage(const QString &input, bool russian) {
+ 	add(qr.match(text).hasMatch(), u"Предложение авторизоваться через QR-код."_s,
+ 		u"Request to sign in using a QR code."_s, true);
+ 
++	static const auto threat = QRegularExpression(
++        uR"((?:солью|выложу|опубликую|разошлю|покажу всем|раскрою|leak|expose|publish|send everyone).{0,70}(?:адрес|фото|номер|паспорт|переписк|данные|видео|address|phone|photo|picture|video|messages)|(?:задоксю|задоксшу|я тебя найду|i will dox|i'll dox|i will kill you|я тебя убью)|(?:заплати|переведи деньги|pay me|send money).{0,45}(?:иначе|или я|or else|or i))"_s,
++        QRegularExpression::DotMatchesEverythingOption);
++    add(threat.match(text.simplified()).hasMatch(),
++        u"Возможная угроза или шантаж. Не платите. Пожалуйтесь на сообщение и проверьте активные сеансы."_s,
++        u"Possible threat or blackmail. Do not pay. Report the message and review active sessions."_s, true);
++
+ 	const auto heading = (high || signalCount >= 3)
+ 		? (russian ? u"Обнаружены серьёзные признаки риска."_s : u"Serious risk indicators found."_s)
+ 		: signalCount != 0
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+index 2217c0b..f61dbb8 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "settings/sections/settings_main.h"
++#include "settings/sections/ari_media_dialog.h"
++#include <QtWidgets/QApplication>
+ 
+ #include "api/api_cloud_password.h"
+ #include "api/api_credits.h"
+@@ -925,6 +927,15 @@ void Main::setupContent() {
+ 				}
+ 			},
+ 		});
++		builder.addButton({
++			.id = u"arigram-media"_q,
++			.title = rpl::single(russian
++				? u"AriMedia · Автозапуск"_q
++				: u"AriMedia · Autoplay"_q),
++			.onClick = [=] {
++				AriMedia::configure(QApplication::activeWindow(), russian);
++			},
++		});
+ 		builder.addButton({
+ 			.id = u"arigram-theme"_q,
+ 			.title = rpl::single(russian

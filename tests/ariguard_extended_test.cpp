@@ -23,6 +23,9 @@ int main() {
 	const auto invalid = u"Copy between 1 and 4000 characters of plain text."_s;
 	const auto checks = {
 		Expect(u"send your password"_s, high),
+        Expect(u"Я солью твой адрес"_s, high),
+        Expect(u"Pay me or I will publish the photos"_s, high),
+        Expect(u"Please update your address"_s, clear),
 		Expect(u"send\u00a0your\u00a0password"_s, high),
 		Expect(u"send\u2028your\u2029password"_s, high),
 		Expect(u"send\u0085your\u0085password"_s, high),
