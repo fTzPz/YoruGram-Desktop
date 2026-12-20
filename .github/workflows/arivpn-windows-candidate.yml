@@ -1,0 +1,61 @@
+name: AriVPN Windows x64 proxy candidate
+on:
+  push:
+    branches:
+      - work/beta-build-readiness-20261221
+    paths:
+      - '.github/workflows/arivpn-windows-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arivpn-windows-candidate
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/work/beta-build-readiness-20261221'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+      CMAKE_GENERATOR_PLATFORM: x64
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Qt 6.8.3 for MSVC x64
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: false
+      - name: Build, test and package proxy candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup missing.' }
+          if (!$env:QT_ROOT_DIR) { throw 'Qt root not exported.' }
+          ./client/build-windows.ps1 -QtRoot $env:QT_ROOT_DIR -InnoSetupCompiler $iscc
+          if (!(Test-Path -LiteralPath 'client/artifacts/AriVPN-Setup-x64.exe')) { throw 'Expected installer not produced.' }
+      - name: Upload unsigned proxy candidate and verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: AriVPN-Windows-x64-proxy-candidate
+          path: |
+            client/artifacts/AriVPN-Setup-x64.exe
+            client/artifacts/*-source.zip
+            client/artifacts/*-manifest.json
+            client/dist/
+          if-no-files-found: error
+          retention-days: 1
