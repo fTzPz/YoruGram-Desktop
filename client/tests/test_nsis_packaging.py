@@ -11,6 +11,14 @@ SPEC.loader.exec_module(builder)
 
 
 class PackagingBoundaryTest(unittest.TestCase):
+    def test_pinned_debian_compiler(self):
+        digest = "44f04f4049dc8ef479ed4da1479f14214998e0883c8e54e56eedaeec8a1ab732"
+        builder.check_compiler_version("v3.13", "0" * 64)
+        builder.check_compiler_version("v3.13-1", digest)
+        for version, checksum in (("v3.13-1", "0" * 64), ("v3.13-2", digest), ("v3.12", digest)):
+            with self.assertRaises(ValueError):
+                builder.check_compiler_version(version, checksum)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
