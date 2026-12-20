@@ -1,0 +1,274 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -2087,6 +2087,8 @@
+     settings/sections/ariguard_message.h
+     settings/sections/arimoderation.cpp
+     settings/sections/arimoderation.h
++    settings/sections/arivpn_catalog.cpp
++    settings/sections/arivpn_catalog.h
+     settings/settings_recent_searches.cpp
+     settings/settings_recent_searches.h
+     settings/settings_search.cpp
+diff --git a/Telegram/SourceFiles/settings/sections/arivpn_catalog.cpp b/Telegram/SourceFiles/settings/sections/arivpn_catalog.cpp
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arivpn_catalog.cpp
+@@ -0,0 +1,124 @@
++#include "settings/sections/arivpn_catalog.h"
++
++#include <QtCore/QJsonArray>
++#include <QtCore/QJsonDocument>
++#include <QtCore/QJsonObject>
++#include <QtCore/QRegularExpression>
++#include <QtCore/QTimer>
++#include <QtNetwork/QNetworkAccessManager>
++#include <QtNetwork/QNetworkReply>
++#include <QtNetwork/QNetworkRequest>
++
++namespace AriVpn {
++namespace {
++
++constexpr auto kMaxResponse = 512 * 1024;
++constexpr auto kMaxServers = 1000;
++constexpr auto kTimeoutMs = 8000;
++
++} // namespace
++
++QUrl CatalogUrl(const QString &origin) {
++	auto url = QUrl(origin, QUrl::StrictMode);
++	if (!url.isValid()
++		|| url.scheme() != u"https"
++		|| url.host().isEmpty()
++		|| url.authority().contains(u'@')
++		|| url.port() != -1
++		|| !url.path().isEmpty()
++		|| url.hasQuery()
++		|| url.hasFragment()) {
++		return {};
++	}
++	url.setPath(QStringLiteral("/v1/vpn/catalog"));
++	return url;
++}
++
++Catalog ParseCatalog(const QByteArray &data) {
++	if (data.size() > kMaxResponse) {
++		return std::nullopt;
++	}
++	const auto json = QJsonDocument::fromJson(data);
++	const auto servers = json.object().value(u"servers");
++	if (!servers.isArray()) {
++		return std::nullopt;
++	}
++	const auto array = servers.toArray();
++	if (array.size() > kMaxServers) {
++		return std::nullopt;
++	}
++
++	static const auto idPattern = QRegularExpression(
++		QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,31}\\z"));
++	static const auto countryPattern = QRegularExpression(
++		QStringLiteral("\\A[A-Z]{2}\\z"));
++	auto result = QList<Server>();
++	for (const auto &item : array) {
++		const auto node = item.toObject();
++		const auto id = node.value(u"id").toString();
++		const auto pool = node.value(u"pool").toString();
++		const auto country = node.value(u"country").toString();
++		const auto load = node.value(u"load_percent").toInt(-1);
++		if (!idPattern.match(id).hasMatch()
++			|| !countryPattern.match(country).hasMatch()
++			|| (pool != u"EUROPE" && pool != u"MOBILE"
++				&& pool != u"AMERICAS" && pool != u"ASIA_PACIFIC")
++			|| node.value(u"state").toString() != u"READY"
++			|| node.value(u"tier").toString() != u"FREE"
++			|| load < 0
++			|| load > 100) {
++			return std::nullopt;
++		}
++		result.push_back({ id, pool, country, load });
++	}
++	return result;
++}
++
++void FetchCatalog(
++		QNetworkAccessManager *manager,
++		const QUrl &url,
++		std::function<void(Catalog)> done) {
++	if (url.scheme() != u"https") {
++		done(std::nullopt);
++		return;
++	}
++	auto request = QNetworkRequest(url);
++	request.setRawHeader("Accept", "application/json");
++	request.setAttribute(
++		QNetworkRequest::RedirectPolicyAttribute,
++		QNetworkRequest::ManualRedirectPolicy);
++	request.setAttribute(
++		QNetworkRequest::CookieLoadControlAttribute,
++		QNetworkRequest::Manual);
++	request.setAttribute(
++		QNetworkRequest::CookieSaveControlAttribute,
++		QNetworkRequest::Manual);
++	request.setAttribute(
++		QNetworkRequest::AuthenticationReuseAttribute,
++		QNetworkRequest::Manual);
++	const auto reply = manager->get(request);
++	reply->setReadBufferSize(kMaxResponse + 1);
++	QObject::connect(reply, &QNetworkReply::readyRead, reply, [=] {
++		if (reply->bytesAvailable() > kMaxResponse) {
++			reply->abort();
++		}
++	});
++	QObject::connect(reply, &QNetworkReply::finished, manager, [
++		reply,
++		done = std::move(done)
++	] {
++		const auto ok = reply->error() == QNetworkReply::NoError
++			&& reply->attribute(QNetworkRequest::HttpStatusCodeAttribute)
++				.toInt() == 200;
++		auto catalog = ok ? ParseCatalog(reply->readAll()) : std::nullopt;
++		reply->deleteLater();
++		done(std::move(catalog));
++	});
++	QTimer::singleShot(kTimeoutMs, reply, [=] {
++		if (!reply->isFinished()) {
++			reply->abort();
++		}
++	});
++}
++
++} // namespace AriVpn
+diff --git a/Telegram/SourceFiles/settings/sections/arivpn_catalog.h b/Telegram/SourceFiles/settings/sections/arivpn_catalog.h
+new file mode 100644
+--- /dev/null
++++ b/Telegram/SourceFiles/settings/sections/arivpn_catalog.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <QtCore/QByteArray>
++#include <QtCore/QList>
++#include <QtCore/QString>
++#include <QtCore/QUrl>
++
++#include <functional>
++#include <optional>
++
++class QNetworkAccessManager;
++
++namespace AriVpn {
++
++struct Server {
++	QString id;
++	QString pool;
++	QString country;
++	int load = 0;
++};
++
++using Catalog = std::optional<QList<Server>>;
++
++QUrl CatalogUrl(const QString &origin);
++Catalog ParseCatalog(const QByteArray &data);
++void FetchCatalog(
++	QNetworkAccessManager *manager,
++	const QUrl &url,
++	std::function<void(Catalog)> done);
++
++} // namespace AriVpn
+diff --git a/Telegram/SourceFiles/settings/sections/settings_main.cpp b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+--- a/Telegram/SourceFiles/settings/sections/settings_main.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_main.cpp
+@@ -47,6 +47,7 @@
+ #include "settings/cloud_password/settings_cloud_password_input.h"
+ #include "settings/sections/ariguard_message.h"
+ #include "settings/sections/arimoderation.h"
++#include "settings/sections/arivpn_catalog.h"
+ #include "settings/sections/settings_advanced.h"
+ #include "settings/sections/settings_business.h"
+ #include "settings/sections/settings_calls.h"
+@@ -95,6 +96,7 @@
+ #include <QtGui/QDesktopServices>
+ #include <QtGui/QGuiApplication>
+ #include <QtGui/QWindow>
++#include <QtNetwork/QNetworkAccessManager>
+ 
+ #include "styles/style_chat_helpers.h"
+ #include "styles/style_info.h"
+@@ -108,6 +110,63 @@
+ using namespace Builder;
+ 
+ constexpr auto kSugValidatePhone = "VALIDATE_PHONE_NUMBER"_cs;
++
++#ifdef Q_OS_WIN
++void AriVpnCatalogBox(not_null<Ui::GenericBox*> box, bool russian) {
++	box->setTitle(rpl::single(u"AriVPN"_q));
++	box->setWidth(st::boxWideWidth);
++	box->setMaxHeight(st::boxMaxListHeight);
++	const auto url = AriVpn::CatalogUrl(
++		QString::fromLatin1(ARIGRAM_SERVICE_ORIGIN));
++	const auto result = box->addRow(object_ptr<Ui::FlatLabel>(
++		box,
++		st::boxLabel));
++	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
++	if (url.isEmpty()) {
++		result->setText(russian
++			? u"Адрес каталога AriVPN для этой сборки не настроен."_q
++			: u"The AriVPN catalog is unconfigured for this build."_q);
++		return;
++	}
++
++	const auto manager = new QNetworkAccessManager(box.get());
++	const auto loading = box->lifetime().make_state<bool>(false);
++	const auto refresh = [=] {
++		if (*loading) {
++			return;
++		}
++		*loading = true;
++		result->setText(russian
++			? u"Загружается каталог AriVPN…"_q
++			: u"Loading the AriVPN catalog…"_q);
++		AriVpn::FetchCatalog(manager, url, [=](AriVpn::Catalog catalog) {
++			*loading = false;
++			if (!catalog) {
++				result->setText(russian
++					? u"Не удалось загрузить каталог AriVPN. Повторите попытку."_q
++					: u"Could not load the AriVPN catalog. Try again."_q);
++			} else if (catalog->empty()) {
++				result->setText(russian
++					? u"В открытом каталоге AriVPN сейчас нет доступных узлов."_q
++					: u"No nodes are currently available in the public AriVPN catalog."_q);
++			} else {
++				auto lines = QStringList();
++				lines.push_back(russian
++					? u"Узлы AriVPN по данным каталога"_q
++					: u"AriVPN nodes reported by the catalog"_q);
++				for (const auto &node : *catalog) {
++					lines.push_back(u"%1 · %2 · %3 · %4%"_q
++						.arg(node.id, node.pool, node.country)
++						.arg(node.load));
++				}
++				result->setText(lines.join(QChar('\n')));
++			}
++		});
++	};
++	box->addButton(rpl::single(russian ? u"Обновить"_q : u"Refresh"_q), refresh);
++	refresh();
++}
++#endif
+ 
+ void AriModerationBox(not_null<Ui::GenericBox*> box, bool russian) {
+ 	box->setTitle(rpl::single(u"AriModeration"_q));
+@@ -966,6 +1025,13 @@
+ 		});
+ #ifdef Q_OS_WIN
+ 		builder.addButton({
++			.id = u"arigram-vpn-catalog"_q,
++			.title = rpl::single(russian
++				? u"AriVPN: каталог узлов"_q
++				: u"AriVPN node catalog"_q),
++			.onClick = [=] { controller->show(Box(AriVpnCatalogBox, russian)); },
++		});
++		builder.addButton({
+ 			.id = u"arigram-system-vpn"_q,
+ 			.title = rpl::single(russian
+ 				? u"Настройки VPN Windows"_q
