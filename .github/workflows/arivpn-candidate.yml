@@ -5,13 +5,14 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.repository_owner == 'g01638742-hash' && github.event.repository.visibility == 'public'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Install Qt for the hosted runner
@@ -36,15 +37,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item client/artifacts/AriVPN-Setup-x64.exe dist/AriVPN-Windows-0.2.0-unsigned.exe
+          Copy-Item client/artifacts/AriVPN-Windows-x64-proxy-*-manifest.json dist/build-manifest.json
+          $status = (Get-AuthenticodeSignature dist/AriVPN-Windows-0.2.0-unsigned.exe).Status.ToString()
+          if ($status -notin 'Valid','NotSigned') { throw 'Unexpected installer signature status' }
           Compress-Archive -Path client/dist/* -DestinationPath dist/AriVPN-Windows-portable.zip
-          git archive --format=zip --output=dist/AriVPN-Windows-source.zip HEAD
+          git archive --format=zip --output=dist/AriVPN-Windows-source.zip HEAD -- LICENSE client .github/workflows/arivpn-candidate.yml
           if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
           $manifest = @{project_commit=$env:GITHUB_SHA; version='0.2.0'; signing='unsigned candidate'; mode='proxy only'; device_acceptance='not performed'}
           $manifest | ConvertTo-Json | Set-Content dist/manifest.json
           Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: AriVPN-Windows-unsigned-candidate
           path: dist/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

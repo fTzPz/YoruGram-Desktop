@@ -126,6 +126,14 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def check_compiler_version(version: str, checksum: str) -> None:
+    # Debian's signed amd64 nsis 3.13-1 package includes the packaging revision.
+    if version == "v3.13" or (version == "v3.13-1" and checksum ==
+            "44f04f4049dc8ef479ed4da1479f14214998e0883c8e54e56eedaeec8a1ab732"):
+        return
+    raise ValueError(f"expected NSIS 3.13 or the pinned Debian build, got {version!r}")
+
+
 def build_installer(dist: Path, output: Path, compiler: Path, nsis_dir: Path | None) -> dict:
     if dist.is_symlink():
         raise ValueError("dist cannot be a symbolic link")
@@ -142,8 +150,7 @@ def build_installer(dist: Path, output: Path, compiler: Path, nsis_dir: Path | N
     if nsis_dir:
         env["NSISDIR"] = str(nsis_dir.resolve(strict=True))
     version = subprocess.check_output([str(compiler), "-VERSION"], env=env, text=True).strip()
-    if version != "v3.13":
-        raise ValueError(f"expected official NSIS 3.13 source/toolchain, got {version!r}")
+    check_compiler_version(version, digest(compiler))
     source_files, build = validate_dist(dist)
     output.parent.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve().parent

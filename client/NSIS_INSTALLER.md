@@ -5,6 +5,10 @@ official NSIS 3.13. It works with native Windows makensis or with the compiler
 built on Linux from the matching official 3.13 source and binary stubs. It does
 not start CI. The existing Inno recipe remains available for a Windows build.
 
+The Debian amd64 build of NSIS 3.13-1 is also accepted with the exact compiler
+digest pinned in the builder. Use the matching nsis-common 3.13-1 stubs from
+the same signed Debian package index.
+
 The package is an unsigned alpha candidate. Cross-compilation does **not** prove
 that install, uninstall, tray/DPAPI, or traffic handling work on Windows 10/11.
 These are explicit native acceptance steps before a release.
